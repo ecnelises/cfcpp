@@ -9996,3 +9996,19 @@ support = "partial"
 positive = ["templates/dependent-qualifier-splice", "templates/dependent-qualifier-splice-pack", "templates/dependent-qualifier-splice-rebind", "templates/dependent-qualifier-splice-cast", "templates/dependent-qualifier-splice-using"]
 negative = ["diagnostics/dependent-qualifier-splice-no-typename", "diagnostics/dependent-qualifier-splice-rebind-no-typename", "diagnostics/dependent-qualifier-splice-pack-no-typename", "diagnostics/dependent-qualifier-splice-alias-no-typename"]
 boundary = ["templates/dependent-qualifier-splice-fixed", "templates/dependent-qualifier-splice-requirement"]
+
+[template-alignment-declarations]
+clause = "dcl.align"
+claim = "Recognize local declarators after one or more alignment-specifiers in a template definition."
+support = "partial"
+positive = ["templates/alignment-declaration-buffer", "templates/alignment-declaration-fixed", "templates/alignment-declaration-alignof", "templates/alignment-declaration-pointer", "templates/alignment-declaration-deduced", "templates/alignment-declaration-repeated", "templates/alignment-declaration-multiple", "templates/alignment-declaration-prefix", "templates/alignment-declaration-suffix", "templates/alignment-declaration-qualified", "templates/alignment-declaration-decltype", "templates/alignment-declaration-member", "templates/alignment-declaration-static", "templates/alignment-declaration-alias", "templates/alignment-declaration-storage", "templates/alignment-declaration-type-pack", "templates/alignment-declaration-value-pack"]
+negative = ["diagnostics/alignment-declaration-invalid", "diagnostics/alignment-declaration-weaker"]
+boundary = ["templates/alignment-declaration-zero", "templates/alignment-declaration-class", "templates/alignment-declaration-generic"]
+
+[template-alignment-lookup]
+clause = "temp.res"
+claim = "Keep ordinary name lookup active in alignment operands, declarators, initializers and the enclosing block."
+support = "partial"
+positive = ["templates/alignment-declaration-block", "templates/alignment-declaration-capture", "templates/alignment-declaration-typename"]
+negative = ["diagnostics/alignment-declaration-scope", "diagnostics/alignment-declaration-name", "diagnostics/alignment-declaration-call", "diagnostics/alignment-declaration-initializer", "diagnostics/alignment-declaration-bound", "diagnostics/alignment-declaration-late"]
+boundary = ["templates/alignment-declaration-unused", "templates/alignment-declaration-deferred"]

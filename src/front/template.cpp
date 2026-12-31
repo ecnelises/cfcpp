@@ -1339,6 +1339,16 @@ void Parser::check_definition_names(const Template &def,
         local_scopes.pop_back();
       continue;
     }
+    if (tok.is("alignas") && is_stmt_boundary(i) && i + 1 < body_end &&
+        def.body[i + 1].is("(")) {
+      // [dcl.align] Like a leading attribute, an alignment-specifier
+      // precedes the decl-specifier-seq. Still walk its type-id or
+      // expression so non-dependent names are checked at definition.
+      auto close = match_delim(i + 1, "(", ")");
+      if (close < body_end)
+        after_prefix = close + 1;
+      continue;
+    }
     if (tok.is("[") && i + 1 < body_end && def.body[i + 1].is("[")) {
       auto end = specifier_end(def.body, i);
       if (end > i) {
