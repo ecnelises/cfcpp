@@ -4,6 +4,7 @@
 #include <__cf/counted_iterator>
 #include <__cf/indirect_callable>
 #include <__cf/insert_iterator>
+#include <__cf/iterator_distance>
 #include <__cf/iterator_traits>
 #include <__cf/move_iterator>
 #include <__cf/range_access>
@@ -36,21 +37,6 @@ template <class I, class Distance> constexpr void advance(I &i, Distance n) {
       ++i;
       --delta;
     }
-  }
-}
-template <class I>
-constexpr typename iterator_traits<I>::difference_type distance(I first,
-                                                                I last) {
-  using Category = typename iterator_traits<I>::iterator_category;
-  if constexpr (is_base_of_v<random_access_iterator_tag, Category>)
-    return last - first;
-  else {
-    typename iterator_traits<I>::difference_type n = 0;
-    while (first != last) {
-      ++first;
-      ++n;
-    }
-    return n;
   }
 }
 template <class I>

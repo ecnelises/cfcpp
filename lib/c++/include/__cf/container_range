@@ -1,8 +1,21 @@
 #pragma once
 #include <__cf/from_range>
+#include <__cf/iterator_distance>
 #include <__cf/ranges_operations>
 namespace std {
 namespace __cf {
+// Iterator-pair constructors use the C++17 iterator category. A forward
+// iterator may declare subtraction without supporting it, and a
+// single-pass iterator must not be consumed to obtain a size.
+template <class I> constexpr size_t iterator_pair_hint(I &first, I &last) {
+  if constexpr (requires { typename iterator_traits<I>::iterator_category; }) {
+    using Category = typename iterator_traits<I>::iterator_category;
+    if constexpr (is_base_of_v<forward_iterator_tag, Category>)
+      if (first != last)
+        return static_cast<size_t>(std::distance(first, last));
+  }
+  return 0;
+}
 #if __cplusplus >= 202302L
 // Obtain a capacity estimate before consuming the range. In particular,
 // do not call begin() twice for a single-pass range with a size or hint.

@@ -108,10 +108,8 @@ template <class T, class Alloc = allocator<T>> class vector {
     requires(!is_integral_v<Input>)
   constexpr void __construct_range(Input first, Input last) {
     try {
-      if constexpr (forward_iterator<Input>) {
-        if (first != last)
-          reserve(static_cast<size_t>(ranges::distance(first, last)));
-      }
+      if (auto count = __cf::iterator_pair_hint(first, last))
+        reserve(count);
       for (; first != last; ++first)
         emplace_back(*first);
     } catch (...) {

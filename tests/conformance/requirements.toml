@@ -10107,3 +10107,10 @@ claim = "Preserve the identity of distinct polymorphic specializations when priv
 support = "partial"
 positive = ["language/rtti-long-identity"]
 boundary = ["language/rtti-long-dispatch"]
+
+[vector-iterator-pair-distance]
+clause = "vector.cons"
+claim = "Choose a forward traversal or random-access subtraction by the C++17 iterator category and consume single-pass sources once in the regular and packed constructors."
+support = "partial"
+positive = ["library/vector-pair-category", "library/vector-pair-bit-category"]
+boundary = ["library/vector-pair-shared", "library/vector-pair-empty"]

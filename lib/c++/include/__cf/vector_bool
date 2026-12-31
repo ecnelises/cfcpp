@@ -195,9 +195,8 @@ public:
     requires(!is_integral_v<Input>)
   constexpr vector(Input first, Input last, const Alloc &alloc = Alloc())
       : __words(StorageAlloc(alloc)) {
-    if constexpr (forward_iterator<Input>)
-      if (first != last)
-        reserve(static_cast<size_t>(ranges::distance(first, last)));
+    if (auto count = __cf::iterator_pair_hint(first, last))
+      reserve(count);
     for (; first != last; ++first)
       push_back(*first);
   }
