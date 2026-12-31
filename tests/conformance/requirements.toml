@@ -9756,3 +9756,19 @@ support = "partial"
 positive = ["language/qualified-grant-private-ctor", "language/qualified-grant-private-dtor", "language/qualified-grant-private-conv", "language/qualified-grant-private-copy", "language/qualified-grant-private-default"]
 negative = ["diagnostics/qualified-grant-hidden-grant", "diagnostics/qualified-grant-hidden-use", "diagnostics/qualified-grant-hidden-return", "diagnostics/qualified-grant-hidden-alias", "diagnostics/qualified-grant-hidden-dtor-alias", "diagnostics/qualified-grant-hidden-outer"]
 boundary = ["language/qualified-grant-exposed", "language/qualified-grant-private-shallow"]
+
+[template-incomplete-runtime-body]
+clause = "temp.inst"
+claim = "Queue a runtime implicit specialization whose element remains incomplete, then instantiate the selected body at the final point even if it is constexpr."
+support = "partial"
+positive = ["templates/incomplete-body-final", "templates/incomplete-body-ctor", "templates/incomplete-body-dtor", "templates/incomplete-body-destructor-evaluation"]
+negative = ["diagnostics/incomplete-body-missing-ctor", "diagnostics/incomplete-body-missing-dtor", "diagnostics/incomplete-body-missing-member", "diagnostics/incomplete-body-missing-runtime", "diagnostics/incomplete-body-missing-delete", "diagnostics/incomplete-body-missing-field", "diagnostics/incomplete-body-late"]
+boundary = ["templates/incomplete-body-direct", "templates/incomplete-body-field", "templates/incomplete-body-unchosen"]
+
+[template-incomplete-constant-demand]
+clause = "temp.inst"
+claim = "Instantiate a required constexpr body during evaluation when a template argument is still incomplete, preserving the evaluation context and newly introduced callees."
+support = "partial"
+positive = ["templates/incomplete-body-literal", "templates/incomplete-body-string", "templates/incomplete-body-callee", "templates/incomplete-body-table", "templates/incomplete-body-enum", "templates/incomplete-body-discarded", "templates/incomplete-body-pointer", "templates/incomplete-body-null", "templates/incomplete-body-local", "templates/incomplete-body-free", "templates/incomplete-body-free-string", "templates/incomplete-body-recursion", "templates/incomplete-body-mutual", "templates/incomplete-body-destruction", "templates/incomplete-body-construction", "templates/incomplete-body-conversion", "templates/incomplete-body-demand"]
+negative = ["diagnostics/incomplete-body-too-early", "diagnostics/incomplete-body-early-assert", "diagnostics/incomplete-body-early-free", "diagnostics/incomplete-body-immediate", "diagnostics/incomplete-body-placeholder", "diagnostics/incomplete-body-early-dtor"]
+boundary = ["templates/incomplete-body-global", "templates/incomplete-body-runtime", "templates/incomplete-body-free-pointer"]

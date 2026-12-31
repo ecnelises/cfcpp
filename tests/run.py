@@ -801,6 +801,14 @@ int f(unsigned *p, int *q) { __cpuid(p, 1); __cpuidex(q, 0, 1); return __rdtsc()
         self.assertEqual(instructions(declarations, "-fms-extensions"),
                          ["x86_cpuid", "x86_cpuid", "x86_timestamp", "x86_timestamp"])
 
+    def test_incomplete_member_cleanup(self):
+        source = ROOT / "tests/programs/incomplete-member-cleanup.cpp"
+        for year in (20, 23, 26):
+            for opt in ("-O0", "-O2"):
+                report = tool("", "--run", "--json", "--target=vm", f"-std=c++{year}",
+                              opt, source)
+                self.assertEqual(json.loads(report)["result"], 42)
+
     def test_bit_builtins(self):
         source = ROOT / "tests/programs/bit-builtins.cpp"
         for year in (20, 23, 26):

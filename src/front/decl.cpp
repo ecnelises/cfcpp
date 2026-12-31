@@ -2980,14 +2980,47 @@ void Parser::require_body(Function *f, const Loc &use) {
     return;
   }
   const auto &pending = ctx.delayed.at(f);
+  // A constexpr member can be used only for cleanup in a runtime
+  // constructor. Its class arguments may still be forward declarations.
+  // Keep immediate uses and deduced return types eager. Constant
+  // evaluation can demand a queued body before the final point.
+  auto incomplete_argument = [&] {
+    if (!fn || fn->constant)
+      return false;
+    auto unready = [&](Ty t) {
+      if (!t || !t->object() || !t->incomplete())
+        return false;
+      auto binding = ctx.pending_classes.find(t->plain);
+      return !ctx.pending_member_classes.contains(t->plain) &&
+             (binding == ctx.pending_classes.end() ||
+              binding->second.pattern->forward);
+    };
+    for (auto r = f->owner; r; r = r->enclosing) {
+      auto it = ctx.instances.find(r->type);
+      if (it != ctx.instances.end())
+        for (auto &arg : it->second.args)
+          if (unready(arg.type))
+            return true;
+    }
+    if (f->function_template && f->pattern && !pending.scopes.empty()) {
+      auto &names = pending.scopes.back().names;
+      for (auto &param : f->pattern->params) {
+        auto it = names.find(param.name);
+        if (param.type && it != names.end() && unready(it->second))
+          return true;
+      }
+    }
+    return false;
+  };
   // [temp.point, temp.inst] The signature and overload choice are fixed
   // at the call. An implicitly instantiated runtime definition can use
   // the final instantiation point in this unit. A dependent call can
   // require a specialization that is incomplete even when every argument
   // of the outer function and enclosing class is already complete.
   // Record the use now so a later explicit specialization is still late.
-  if (ctx.deferred_instantiations && f->instantiated && !f->constant &&
-      !f->immediate && !f->explicit_specialization &&
+  if (ctx.deferred_instantiations && f->instantiated &&
+      (!f->constant || incomplete_argument()) && !f->immediate &&
+      !f->explicit_specialization &&
       f->instantiation == Instantiation::Implicit &&
       !f->result->placeholder() &&
       (pending.semantic_def || !pending.tokens.empty())) {

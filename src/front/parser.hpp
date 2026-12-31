@@ -925,6 +925,11 @@ public:
                                   Template &inner_def, size_t &consumed);
   Parser(Context &c, Tokens tokens);
   void translation_unit();
+  // Constant evaluation may need an implicit specialization which an
+  // earlier runtime use queued for the end of the translation unit.
+  void require_constant_body(Function &function) {
+    require_body(&function, function.loc);
+  }
   void enclosing_mappings(const Template &def, NormalizedArguments &args,
                           std::span<const Token> signature = {}) const;
   Tokens

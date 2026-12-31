@@ -514,9 +514,15 @@ ir::Module evaluation_context(Context &ctx) {
 // relocations may also supply a function pointer or a virtual dispatch slot.
 void complete_evaluation(Context &ctx, ir::Module &m) {
   std::unordered_map<string_view, Function *> available;
-  for (auto &fn : ctx.functions)
-    if (fn.body || !fn.symbol.starts_with("__cf_meta_"))
-      available.emplace(fn.symbol, &fn);
+  size_t indexed = 0;
+  auto index_functions = [&] {
+    while (indexed < ctx.functions.size()) {
+      auto &fn = ctx.functions[indexed++];
+      if (fn.body || !fn.symbol.starts_with("__cf_meta_"))
+        available.emplace(fn.symbol, &fn);
+    }
+  };
+  index_functions();
   vector<Function *> pending;
   auto request = [&](const string &symbol) {
     if (!symbol.empty()) {
@@ -550,6 +556,23 @@ void complete_evaluation(Context &ctx, ir::Module &m) {
       break;
     auto *fn = pending.back();
     pending.pop_back();
+    if (fn->constant && !fn->body && ctx.deferred_instantiations &&
+        ctx.deferred_instantiations->queued.contains(fn) &&
+        ctx.delayed.contains(fn)) {
+      // A runtime use may have preceded completion of a template argument.
+      // Demand only definitions reached by this evaluation. Parsing such
+      // a body can itself add callees, strings or static objects.
+      Parser(ctx, {}).require_constant_body(*fn);
+      index_functions();
+      auto fresh = evaluation_context(ctx);
+      std::unordered_set<string> known;
+      for (auto &d : m.data)
+        known.insert(d.name);
+      for (auto &d : fresh.data)
+        if (!known.contains(d.name))
+          m.data.push_back(std::move(d));
+      m.unions.merge(fresh.unions);
+    }
     Lower(ctx, m, true).function(*fn);
     if ((fn->ctor || fn->dtor) && !fn->owner->virtual_bases.empty())
       Lower(ctx, m, true).function(*fn, true);
