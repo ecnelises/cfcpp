@@ -31,8 +31,11 @@ library requirement with a reproducible example.
   byte-for-byte reproducibility separately.
 * [x] Verify three successive compiler builds on each Windows x64 ABI,
   [including binary comparisons](windows.md#three-successive-windows-builds).
-* [ ] Rebuild a complete external project with a self-built driver.
-  Track dependencies on the host linker, SDK and bootstrap headers.
+* [x] Use a self-built driver for the two archives and modern
+  [Google Benchmark](windows.md#google-benchmark) executables.
+  Record the separate C++98 failure and the SDK and linker dependencies.
+* [ ] Rebuild a complete external project with a self-built driver
+  across every requested target and test in a supported configuration.
 * [x] Require explicit Windows x64 ABI names and recover the original
   target when reading older IR, module interfaces and definition indexes.
   Check the [CL driver](windows.md#driver-options) with mixed objects and
@@ -106,6 +109,10 @@ library requirement with a reproducible example.
   effects, COFF grouping and unwind records with and without stack slots.
 * [x] Compare CPU time, executable size and output on the same
   [self-built driver workloads](windows.md#timing-the-self-built-compiler).
+* [x] Forward private scalar stores across dominated blocks, fold
+  immediate operands and check x64 frame sizes against COFF unwind
+  records. Compare [text section sizes](status.md#native-calls-and-x64-registers)
+  on the same sources with unchanged compiler options.
 * [ ] Measure repeated compilation of the standard and project modules
   and reduce the remaining gap with the host compiler.
 * [x] [Link evidence](audit.md#combine-measurements) by edition to the
@@ -238,6 +245,10 @@ library requirement with a reproducible example.
   Compare overloads and class and variable template specializations.
 * [x] Validate empty conversions to void in discarded expressions,
   constant evaluation and expanded parameter packs.
+* [x] Use chained primary defaults in [partial ordering](status.md#template-bodies-and-deduction)
+  and reject identity specializations without a stronger constraint.
+* [x] Check [grouped declarations and block lookup](status.md#grouped-declarations-and-block-lookup)
+  against adjustments of parameter types, tag hiding and alias conflicts.
 * [ ] Reconcile remaining constrained packs, nested defaults, and
   redeclarations before and after exporting a specialization. Investigate
   [reference compiler differences](standards.md#constant-objects-lifetime-and-template-arguments).

@@ -46,17 +46,17 @@ Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
 The [review list](../tests/conformance/requirements.toml) for the current
-test inventory at `e14c4273` has 1,233 entries, 140 implemented and
-1,093 partial. This is a selected subset. The totals apply edition
+test inventory at `bd93fd7e` has 1,245 entries, 140 implemented and
+1,105 partial. This is a selected subset. The totals apply edition
 overrides and count a shared requirement once in each applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 16,950 | 1,572 / 2,464 | 92 | 946 |
-| C++23 | 18,236 | 1,795 / 3,003 | 123 | 985 |
-| C++26 | 20,862 | 2,153 / 3,460 | 137 | 1,093 |
+| C++20 | 17,218 | 1,572 / 2,464 | 92 | 958 |
+| C++23 | 18,504 | 1,795 / 3,003 | 123 | 997 |
+| C++26 | 21,130 | 2,153 / 3,460 | 137 | 1,105 |
 
-There are 20,968 distinct files. A clause label can cover many rules,
+There are 21,236 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -65,6 +65,37 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+## Dependent defaults and block declarations on Windows
+
+Each row covers all three editions on Windows x64. Execution cases ran
+at `-O0` and `-O2`. Diagnosis cases ran once per edition and target.
+The cl column counts separate reference observations.
+
+| Development changes | Files | VM | Windows GNU | Windows MSVC | cl agreed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Grouped declarations, `46a2225d` and `38e71848` | 61 | 345/345 | 345/345 | 345/345 | 183/183 |
+| [Default arguments in ordering](status.md#template-bodies-and-deduction), `c4d82827` | 136 | 699/699 | 699/699 | 699/699 | 327/408 |
+| [Block lookup](status.md#grouped-declarations-and-block-lookup), `bd93fd7e` | 71 | 297/297 | 297/297 | 297/297 | 171/213 |
+
+The declaration tests use a standard variable template for type identity.
+The earlier `__is_same` spelling accounted for 57 cl compilation failures.
+Three tests now also check the complete adjusted function type.
+In the ordering group cl accepted 54 negative cases, rejected 21 positive
+cases and produced six different execution results. In the block group
+cl accepted 21 negative cases and rejected 15 positive cases. It diagnosed
+six programs at the import or redeclaration before the use under test.
+These counts include repeated observations across editions. The
+[template head case](../tests/conformance/cases/templates/ordering-default-class-binary.cpp)
+is one example of an execution difference. Resolution of defect reports
+on template template argument matching can affect these comparisons.
+
+A wider run on the default argument changes passed 10,059 checks on
+678 files, 3,353 per target. Separate frozen VM runs passed 93,164/93,164
+on 20,196 files at `75c81d9e` and 94,128/94,128 on 20,396 files at
+`56b98276`. These inventories overlap. On Debian under WSL, Clang 19
+at `7b835087` passed 15/15 CTest entries with module builds enabled.
+The separate backend run there had 22 passes and seven skips.
 
 ## Template ordering and expression lifetimes on Windows
 

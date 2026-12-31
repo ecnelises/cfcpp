@@ -105,7 +105,41 @@ The VM creates checked allocations for the active lifetimes. Native
 lowering can reuse stack slots on backward edges. See the
 [focused checks and open questions](standards.md#range-lookup-specialization-and-control-flow-on-windows).
 
+## Grouped declarations and block lookup
+
+The [declarator parser](../src/front/declarator.cpp) examines nested
+parameter clauses when deciding whether a parenthesized construct can
+be a declaration. Compare a [braced conversion](../tests/conformance/cases/language/declarator-group-braces.cpp)
+with a [function parameter](../tests/conformance/cases/language/declarator-group-nested-function.cpp).
+The tests also check function and array parameter adjustments,
+parenthesized names, exception specifications and temporary expressions.
+
+Block scopes distinguish typedef-names from tags, even when they denote
+the same type. A name introduced by `using N::S` can be a tag. An alias
+`using S = N::S` introduces a typedef-name. A variable or function can
+hide the tag for ordinary lookup. [Elaborated lookup](../tests/conformance/cases/language/block-lookup-imported-elaborated.cpp)
+can recover it. An equivalent typedef may be repeated, while collisions
+with functions, objects and namespace aliases are diagnosed in either
+declaration order. See [the reference comparison](standards.md#dependent-defaults-and-block-declarations-on-windows).
+
 ## Template bodies and deduction
+
+[Partial ordering](../src/front/partial.cpp) completes omitted template
+arguments using the primary declaration and the earlier arguments of the
+pattern. This applies to function overloads, to the specialized template
+itself and to template-ids nested inside the specialization. Dependent
+[alias chains](../tests/conformance/cases/templates/ordering-default-alias-pointers.cpp),
+reference collapsing, qualifiers and constant parameters participate in
+the comparison. For fixed template template parameter lists of different
+lengths, compare the common arguments and retain deductions on each
+side. A repeated parameter can still leave the patterns
+[incomparable](../tests/conformance/cases/diagnostics/ordering-default-class-head-cross.cpp).
+
+A partial specialization repeating the primary's parameters needs
+a stronger associated constraint. Renaming parameters or spelling a
+type through an identity alias is insufficient. Mixed parameter packs,
+non-deduced expressions and other template head forms need further
+review.
 
 The [partial ordering code](../src/front/partial.cpp) keeps a template
 name separate from its argument list. Two occurrences of `X` can match
@@ -432,7 +466,12 @@ The [x64 encoder](../src/backend/x64.cpp) can keep block-local integer
 and pointer values in R8 through R11 and forward a result in RAX to
 the next instruction. Calls, context saves, fixed-register operations
 and instructions that require memory restrict the available homes.
-Incoming arguments and values used in another block retain stack slots.
+Incoming arguments and non-reconstructible values used by another block
+retain stack slots. The encoder can reconstruct ordinary stack addresses
+and integer constants on demand, fold stack offsets into loads and stores,
+and consume integer comparisons directly in a following branch. It checks
+sign extension before encoding a short immediate. Over-aligned objects
+retain their adjusted pointers and `ldmxcsr` retains a memory operand.
 The [COFF tests](../tests/backend.py) check section selection and unwind
 records for functions with and without local stack allocation.
 
@@ -452,6 +491,20 @@ Direct calls decreased by 13.1% across these inputs. Inlining alone
 increased text from 1,398,525 to 1,419,162 bytes. Register allocation
 then reduced it to 1,016,521 bytes. The [self-build measurements](windows.md#timing-the-self-built-compiler)
 also compare CPU time and output on identical driver requests.
+
+At `-O2` the [optimizer](../src/ir/opt.cpp) forwards the value of a
+single store to loads in blocks dominated by that store. The stack
+object must be private, non-volatile and accessed at one type and size.
+Functions with a saved context keep the block-local rule. Multiple
+stores and paths bypassing the definition are covered by the
+[IR tests](../tests/run.py). The checked VM retains its memory operations.
+
+The same three sources from `e949bd2b` were compiled again with the
+changes through `7c733a73` using C++23, `-O2`, `-DNDEBUG` and the MSVC ABI.
+The COFF text totals were 147,545, 342,295 and 183,130 bytes respectively,
+672,970 in all. This is 33.8% less than the previous 1,016,521 bytes.
+This comparison includes the frontend and optimizer changes between
+the two builds. It measures code size independently of execution time.
 
 ## Program reachability
 

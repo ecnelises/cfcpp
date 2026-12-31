@@ -302,6 +302,14 @@ explicitly. This exercise covers the tested CMake targets and settings.
 It leaves Visual Studio solutions, project-specific compiler dispatch
 and dependency scanning for standard C++ modules as separate work.
 
+A separate build used the self-built C++ driver with the MSVC ABI,
+the LLVM tree's original CMake sources, the Windows SDK and the host
+linker. Both libraries and the modern test executables linked, and
+installation completed. CTest passed 65/66 in 87.49 seconds.
+The upstream `cxx03_test.cc` explicitly rejects modes from C++11 onward.
+The driver rejected `-std=c++98`, Ninja reported a failed build, and
+CTest reported the missing executable. The test was retained.
+
 ## Querying x86-64 CPU features
 
 The Windows headers expose `__cpuid` and `__cpuidex` through
@@ -417,6 +425,15 @@ test passed in 1,159.57 seconds. The ordinary `providers` test timed
 out waiting for its consumer at 90 seconds. The two provider tests use
 different entry points and limits.
 
+Building the same source with inlining and register allocation
+(`e9223b88`) gave 7/7 module tests in 187.40 seconds and 8/8 separate
+core tests in 1,287.46 seconds. These included the mixed CMake client,
+Windows integration (851.31 seconds), protocol and incremental rebuilds.
+The ordinary `providers` entry still exceeded the 90-second limit.
+In a separate timing experiment the 26 provider responses were identical
+for the original, inlined and register-allocated builds. Provider CPU
+times were 187.47, 170.14 and 131.94 seconds, respectively.
+
 The following measurements used the same `cfcpp.front` source and
 24 prebuilt providers with C++23 and `x86_64-windows-msvc`.
 Peak committed memory came from the Windows job containing the driver.
@@ -475,6 +492,18 @@ commands above with `--bootstrap-stages 3 --timeout 3300 --memory-mib 3072`.
 Keep the same source tree, headers and SDK through all stages. The
 result measures reproducibility on this host. It still uses the host
 linker and the Windows bootstrap declarations.
+
+A second frozen C++23 bootstrap at `a9d02c9f` used 166 translation
+units, a 3,600-second timeout and a 3,072 MiB memory limit. The initial
+driver had SHA-256 prefix `36e499b48408`. Every translation passed,
+each stage linked, and both the VM and native smoke client returned
+42 at every stage. The counts compare each later stage to the first.
+The executable hash is identical across the three builds of each ABI.
+
+| Target | Second build | Third build | Executable SHA-256 |
+| --- | ---: | ---: | --- |
+| `x86_64-windows-gnu` | 166/166 | 166/166 | `abca2ae94d55e1630eff9b84dc6525e0aa1c1dd378124435235984957c9903f5` |
+| `x86_64-windows-msvc` | 166/166 | 166/166 | `57ce62a72fadddb3fd8c20b40feecdf3882d863a2f7f9945ce3956588169baa9` |
 
 ### Rebuilding and running module tests
 
