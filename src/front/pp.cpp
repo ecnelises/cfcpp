@@ -557,22 +557,26 @@ Preprocessed Preprocessor::run(const fs::path &path, string_view source) {
 Preprocessed Preprocessor::run(const fs::path &path) {
   return run(path, require_input(opt.project.read(path)));
 }
-Tokens Preprocessed::parser_tokens() const {
-  Tokens out;
+namespace {
+// Translations consume their preprocessed input. Compact in place while
+// using the original indices for system-header exception specifications.
+Tokens normalize_tokens(Tokens tokens, bool windows_x64,
+                        const vector<size_t> &system_throws) {
+  size_t written = 0;
   for (size_t i = 0; i < tokens.size(); ++i) {
-    auto t = tokens[i];
+    auto &t = tokens[i];
     if (t.kind != Kind::Newline) {
       // [diff.cpp17.except] The Microsoft SDK still emits an empty dynamic
       // exception specification for some toolchains. Only the expanded
       // tokens of a physical system header may use the old spelling.
-      if (t.is("throw") && !out.empty() &&
+      if (t.is("throw") && written &&
           std::binary_search(system_throws.begin(), system_throws.end(), i)) {
         auto next = [&](size_t pos) {
           while (pos < tokens.size() && tokens[pos].kind == Kind::Newline)
             ++pos;
           return pos;
         };
-        auto &prev = out.back();
+        auto &prev = tokens[written - 1];
         auto open = next(i + 1);
         if (open < tokens.size() && tokens[open].is("(") &&
             (prev.is(")") || prev.is("const") || prev.is("volatile") ||
@@ -613,9 +617,20 @@ Tokens Preprocessed::parser_tokens() const {
           t.kind = Kind::Punct;
         }
       }
-      out.push_back(std::move(t));
+      if (&tokens[written] != &t)
+        tokens[written] = std::move(t);
+      ++written;
     }
   }
-  return out;
+  tokens.resize(written);
+  return tokens;
+}
+} // namespace
+
+Tokens Preprocessed::parser_tokens() const & {
+  return normalize_tokens(tokens, windows_x64, system_throws);
+}
+Tokens Preprocessed::parser_tokens() && {
+  return normalize_tokens(std::move(tokens), windows_x64, system_throws);
 }
 } // namespace cf::front

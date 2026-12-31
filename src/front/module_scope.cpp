@@ -881,6 +881,20 @@ struct UnitInstantiations {
 
 void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
                             bool semantic) {
+  translate_unit(ctx, root, capture, semantic, nullptr);
+}
+
+void ModuleGraph::translate_once(Context &ctx, ModuleUnit &root) {
+  // Header units can have no directives and still be replayed by later
+  // importers. Only a standalone non-provider can give up its token buffer.
+  bool consume =
+      root.primary_input && root.directives.empty() && !root.provides();
+  translate_unit(ctx, root, false, false, consume ? &root.tokens : nullptr);
+}
+
+void ModuleGraph::translate_unit(Context &ctx, const ModuleUnit &root,
+                                 bool capture, bool semantic,
+                                 Tokens *consumable) {
   observed_exports.clear();
   boundary.reset();
   auto instantiate = [&](Parser &parser, UnitInstantiations &pending) {
@@ -924,7 +938,9 @@ void ModuleGraph::translate(Context &ctx, const ModuleUnit &root, bool capture,
   };
   if (root.directives.empty()) {
     UnitInstantiations pending{{}, ctx.deferred_instantiations};
-    Parser parser(ctx, root.tokens);
+    Tokens input =
+        consumable ? std::exchange(*consumable, Tokens{}) : root.tokens;
+    Parser parser(ctx, std::move(input));
     if (opt.track_definitions())
       parser.definitions = &definitions;
     parser.translation_unit();

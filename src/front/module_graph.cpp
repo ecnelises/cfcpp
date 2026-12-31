@@ -222,7 +222,7 @@ ModuleUnit source_unit(string path, Preprocessed pp, string header = {}) {
   unit.header = !header.empty();
   unit.name = std::move(header);
   unit.location = {unit.path, 1, 1};
-  unit.tokens = pp.parser_tokens();
+  unit.tokens = std::move(pp).parser_tokens();
   unit.warnings = std::move(pp.warnings);
   unit.includes = std::move(pp.includes);
   unit.describe();

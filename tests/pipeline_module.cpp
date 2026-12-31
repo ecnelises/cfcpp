@@ -1,6 +1,8 @@
+#include <cstddef>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 import cfcpp.base;
 import cfcpp.ir;
 import cfcpp.front;
@@ -32,6 +34,41 @@ int main() {
   CompileRequest request{project, {"main.cpp"}};
   request.dialect.year = 26;
 
+  // Both preprocess API paths use the original token indices, even when an
+  // earlier calling convention or newline disappears during normalization.
+  {
+    front::Preprocessed pp;
+    pp.windows_x64 = true;
+    pp.tokens = front::lex("int __cdecl f() throw\n( );\nint g() throw();\n"
+                           "int v = 1 and 2;",
+                           "probe.cpp", request.dialect);
+    for (std::size_t i = 0; i < pp.tokens.size(); ++i)
+      if (pp.tokens[i].is("throw")) {
+        pp.system_throws.push_back(i);
+        break;
+      }
+    auto original = pp.text();
+    auto copy = pp.parser_tokens();
+    expect(pp.text() == original, "reusable preprocessing changed the input");
+    auto storage = pp.tokens.data();
+    auto moved = std::move(pp).parser_tokens();
+    expect(moved.data() == storage && moved.size() == copy.size(),
+           "consuming preprocessing should reuse the token buffer");
+    int converted = 0, retained = 0, alternatives = 0;
+    for (std::size_t i = 0; i < moved.size(); ++i) {
+      auto &token = moved[i];
+      expect(token.kind == copy[i].kind && token.text == copy[i].text &&
+                 token.loc.str() == copy[i].loc.str() &&
+                 token.kind != front::Kind::Newline && !token.is("__cdecl"),
+             "normalization should preserve spelling and location");
+      converted += token.is("noexcept") && token.loc.line == 1;
+      retained += token.is("throw") && token.loc.line == 3;
+      alternatives += token.is("&&") && token.kind == front::Kind::Punct;
+    }
+    expect(converted == 1 && retained == 1 && alternatives == 1,
+           "only a marked system exception specification may be rewritten");
+  }
+
   front::ModuleGraph graph(request);
   graph.add("main.cpp");
   auto units = graph.plan();
@@ -46,6 +83,15 @@ int main() {
   auto result = vm.run("main");
   expect(result == 42, "VM execution through cfcpp.front/cfcpp.ir should "
                        "return 42");
+  expect(!units.front()->tokens.empty(), "reusable translation lost tokens");
+  {
+    front::Context single(request);
+    graph.translate_once(single, *units.front());
+    expect(units.front()->tokens.empty(), "one-shot source retained tokens");
+    auto consumed = front::lower(single);
+    ir::VM once(consumed, false);
+    expect(once.run("main") == 42, "consumed translation changed the result");
+  }
 
   // Capture a semantic module interface through cfcpp.front:modules.
   MemoryProject iface({{"api.cppm", "export module api;\n"
@@ -56,6 +102,12 @@ int main() {
   front::ModuleGraph iface_graph(iface_request);
   iface_graph.add("api.cppm");
   auto iface_units = iface_graph.plan();
+  {
+    front::Context provider(iface_request);
+    iface_graph.translate_once(provider, *iface_units.front());
+    expect(!iface_units.front()->tokens.empty(),
+           "a module provider must remain available for replay");
+  }
   front::Context iface_ctx(iface_request);
   iface_graph.translate(iface_ctx, *iface_units.front(), true, true);
   auto image = iface_graph.image(*iface_units.front(), false);

@@ -123,6 +123,8 @@ class ModuleGraph {
                              bool primary = false);
   ModuleUnit &resolve(ModuleDirective &directive);
   void visit(ModuleUnit &unit, const Loc &use);
+  void translate_unit(Context &ctx, const ModuleUnit &root, bool capture,
+                      bool semantic, Tokens *consumable);
 
 public:
   explicit ModuleGraph(const CompileRequest &opts) : opt(opts) {}
@@ -130,6 +132,9 @@ public:
   const vector<ModuleUnit *> &plan(ModuleUnit *only = nullptr);
   void translate(Context &ctx, const ModuleUnit &root, bool capture = false,
                  bool semantic = false);
+  // Consume the tokens of a non-module source that will not be replayed.
+  // Providers retain their input for subsequent imports.
+  void translate_once(Context &ctx, ModuleUnit &root);
   Json image(const ModuleUnit &root, bool import_only = false) const;
   void import_definitions(const string &path) { definitions.read(opt, path); }
   Json definition_image() const { return definitions.image(opt); }

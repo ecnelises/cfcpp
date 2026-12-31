@@ -23,7 +23,8 @@ struct Preprocessed {
   // Offsets after macro expansion. Keep original spellings for -E.
   vector<size_t> system_throws;
   string text() const { return render(tokens, false, true); }
-  Tokens parser_tokens() const;
+  Tokens parser_tokens() const &;
+  Tokens parser_tokens() &&;
 };
 struct Macro {
   bool function = false, variadic = false;

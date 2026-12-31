@@ -82,32 +82,40 @@ Result<Compilation> Engine::compile(CompileRequest request, Product product,
     unsigned unit = 0;
     auto &plan = graph.plan();
     bool capture = product == Product::Interface || emit_interface;
-    for (auto source : plan) {
+    auto translate = [&](front::ModuleUnit &source) {
       front::Context ctx(request);
       ctx.observations.unit = ++unit;
-      graph.translate(ctx, *source, capture, output == ModuleOutput::Semantic);
+      if (capture)
+        graph.translate(ctx, source, true, output == ModuleOutput::Semantic);
+      else
+        graph.translate_once(ctx, source);
       poll(request.cancel, "parse");
       if (product == Product::Interface)
-        continue;
+        return;
       if (product == Product::IR) {
-        auto module = front::lower(ctx);
-        ir::optimize(module, request.level);
-        units.push_back(std::move(module));
-        continue;
+        units.push_back(front::lower(ctx));
+        return;
       }
       Json info = product == Product::Tree
                       ? ctx.json()
-                      : Json{{"source", source->path},
+                      : Json{{"source", source.path},
                              {"status", "accepted"},
                              {"functions", int(ctx.functions.size())},
                              {"records", int(ctx.records.size())},
-                             {"warnings", int(source->warnings.size())}};
-      if (!source->directives.empty())
-        info["module"] = source->summary();
+                             {"warnings", int(source.warnings.size())}};
+      if (!source.directives.empty())
+        info["module"] = source.summary();
       if (product == Product::Tree)
         result.report = std::move(info);
       else
         checked.push_back(std::move(info));
+    };
+    for (auto source : plan) {
+      translate(*source);
+      // CFIR owns its strings and locations. Free the semantic context
+      // before allocating the optimizer's working sets.
+      if (product == Product::IR)
+        ir::optimize(units.back(), request.level);
     }
     // An interface has one input root, last in dependency order. The
     // graph owns its boundary and export indices. Release the parsing
