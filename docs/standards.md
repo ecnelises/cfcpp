@@ -46,17 +46,17 @@ Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
 The [review list](../tests/conformance/requirements.toml) for the current
-test inventory at `f5ff1a55` has 1,305 entries, 140 implemented and
-1,165 partial. This is a selected subset. The totals apply edition
+test inventory at `1b6ea30b` has 1,315 entries, 140 implemented and
+1,175 partial. This is a selected subset. The totals apply edition
 overrides and count a shared requirement once in each applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 18,339 | 1,573 / 2,464 | 92 | 1,015 |
-| C++23 | 19,631 | 1,797 / 3,003 | 123 | 1,055 |
-| C++26 | 22,283 | 2,155 / 3,460 | 137 | 1,165 |
+| C++20 | 18,475 | 1,574 / 2,464 | 92 | 1,025 |
+| C++23 | 19,767 | 1,798 / 3,003 | 123 | 1,065 |
+| C++26 | 22,419 | 2,156 / 3,460 | 137 | 1,175 |
 
-There are 22,390 distinct files. A clause label can cover many rules,
+There are 22,526 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -122,6 +122,23 @@ These counts report agreement with test expectations. Reference
 compilers can disagree with each other.
 
 ## Independent Windows module consumers
+
+At `73d36791`, 38 partition cases passed 198/198 observations on each
+of the VM, Windows GNU and Windows MSVC targets. A separate test built
+26 of those programs one translation unit at a time. The client had
+only the final semantic image. It linked against previously produced
+CFIR or COFF files from the providers. Each target passed 156/156
+runs across the three editions at `-O0` and `-O2`. The GNU links issued
+LNK4210 for the custom startup path. All 307 module tests also passed.
+
+The cl reference runs used different inputs from each other. For the
+19 default-argument cases at `3b4c363a`, cl matched 51/57, accepted a
+duplicate definition three times and exited with 0xC0000005 three times
+on the member case. For the 19 semantic partition cases at `73d36791`,
+cl matched 48/57. It accepted duplicate method and object definitions
+in each edition and exited with 0xC0000005 on
+[the member case](../tests/conformance/cases/modules/semantic-part-member.cpp)
+in all three modes. The crashes give no reference verdict.
 
 The cfcpp checks include existing regression cases in addition to the
 new examples. Each cfcpp column counts runs at both optimization levels
