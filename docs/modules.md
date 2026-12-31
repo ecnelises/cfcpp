@@ -1238,6 +1238,16 @@ in its provider. An exported using-declaration can still refer to an alias
 introduced by a header. A consumer can introduce its own directive or
 include that header to recover the other names.
 
+For a dependent call, [argument-dependent lookup](../src/front/lookup.cpp)
+combines visibility at the template definition and instantiation points.
+This includes header declarations reachable from the consumer and
+private overloads of a named module instantiating the template. Visibility
+is checked separately for each function or template in the overload set.
+An unrelated module's private header cannot supply a better match.
+A non-dependent call retains its definition-time candidates. The
+[module tests](../tests/modules.py) exercise both source and image
+imports, including a consumer that must not re-export its own helpers.
+
 The export index records a class definition at its defining class-key.
 When a provider includes only a forward declaration, its index keeps the
 type incomplete even if an importer has already completed the canonical

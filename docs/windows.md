@@ -385,6 +385,11 @@ link embeds the application manifest and sets a 32 MiB stack reserve.
 Ninja uses the host librarian and linker. Building the module interfaces
 one at a time limits the peak while reading transitive imports.
 
+The generated revision header follows incremental builds. For a Git
+archive, `cmake/archive-revision.txt` records the source commit even
+when the build directory has no repository metadata. Compare the
+revision in protocol manifests when timing independent compilers.
+
 The MSVC Release build with the changes through `1b068ad9` passed 17/17
 CTest entries. A separate development run of the CMake self-build at
 `26558381` used `-O0`. Its linked driver passed the three CMake tests
@@ -962,6 +967,20 @@ The original C build warned about GNU section flags. The project
 include now translates those switches to `/Gy` and `/Gw` for cl.
 A fresh configuration with driver `fd4947c034a8` rebuilt the five C objects,
 `Atomic.cpp` and `SmallVector.cpp` with this adjustment.
+
+The same CMake build completed 746 further Ninja steps for 15 more
+tools. FileCheck matched on 32 directives from 26 files and on a
+negative input. The llvm-dis comparison included 115 files, 324
+successful reference reads and 21 reference rejections. All outcomes
+matched. After 13 llvm-mc invocations, both assemblers generated
+identical COFF for the call fixture. All four caller and assembler
+combinations returned 42. The object tools matched on 165 commands
+and the symbol and disassembly tools matched on 159. The four IR suites
+compared 106 profile and IR commands, 734 assembly checks, 508 bitcode
+checks and 115 analyzer commands. Both versions of llvm-as rejected
+`autoupgrade-invalid-name-mangling.ll` with status 1. The diagnostic
+varied on reruns of each executable. This accounts for the one raw
+difference in that group.
 
 ## Assembling and inspecting LLVM outputs
 

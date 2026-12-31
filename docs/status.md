@@ -25,7 +25,7 @@ The [builtin audit](builtins.md) separates semantic dependencies, optimized oper
 | Lexical and Preprocessing | [UTF-8, identifiers, NFC and named characters](unicode.md), macro expansion, conditional inclusion, dependency tracking, user-defined literals, and partial C++23/26 preprocessing capabilities | Extreme cases of stringization and concatenation, other source file encodings, boundary diagnostics, and system header compatibility across platforms |
 | Syntax and Semantics | Scopes, template deduction and specialization, constraints, [class layout and bit-fields](layout.md), multiple inheritance, virtual base classes, virtual calls, explicit object parameters, RTTI, exceptions, [coroutines](coroutines.md), [C++26 contracts](contracts.md), lambdas, structured bindings, [expansion statements](#expansion-statements), [C++26 reflection](reflection.md), [named reference casts](#named-reference-casts), constant evaluation, and defaulted comparisons | Two-phase lookup for templates, complete access and overload resolution rules, special members, various declarators, and new C++26 language features |
 | Modules | [Named modules, partitions, header units, standard modules, and standalone compilation](modules.md) | Cross-unit ODR, full declaration reachability, entity attachment, and template semantics |
-| Frontend and middle end | [frontend tree](../src/front/ast.hpp), [CFIR](../src/ir/ir.hpp), validation, control flow graph, dominance relations, constant propagation, partial store forwarding, and dead code elimination | Whole object semantics, interprocedural analysis, alias analysis, vectorization, and more systematic optimization verification |
+| Frontend and middle end | [frontend tree](../src/front/ast.hpp), [CFIR](../src/ir/ir.hpp), validation, control flow graph, dominance relations, constant propagation, partial store forwarding, [small-function inlining](#native-calls-and-x64-registers) and dead code elimination | Whole object semantics, interprocedural analysis, alias analysis, vectorization, and more systematic optimization verification |
 | Native backends | [Three instruction encoders and three target file writers](../src/backend), scalar integers, pointers, binary32 and binary64, [variadic arguments](varargs.md), [thread storage duration](threads.md), partial atomic operations | Full platform ABI coverage, vector and aggregate argument passing, long double precision, cross-compiler class object passing, shared-library TLS, exception interoperability, and debugging and unwinding information |
 | Standard Library | Project headers, fundamental types and [sequential algorithms](algorithms.md), [views and container conversion](ranges.md), [numeric algorithms and checked integers](numeric.md), [random engines and distributions](random.md), [floating-point math](math.md), [complex numbers](complex.md), [numeric arrays](valarray.md), [data-parallel vectors and masks](simd.md), [time utilities](chrono.md), selected containers, [deques, linked lists, container adaptors, and associative containers](containers.md), [flat associative containers](containers.md#flat-associative-containers), [hive](containers.md#hive), [bitsets](../lib/c++/include/bitset), `span`, [multidimensional views](mdspan.md), [linear algebra](linalg.md), basic range views, [generators](coroutines.md), [dynamic allocation](allocation.md), [shared ownership](ownership.md), [safe reclamation](reclamation.md), [polymorphic memory resources](memory-resources.md), [strings, views, and numeric conversions](strings.md), [error categories](#error-codes-and-error-categories), [paths, directory traversal and file operations](filesystem.md), [C files and formatted I/O](cstdio.md), [multibyte strings and wide characters](multibyte.md), [locales, character conversion, and streams](streams.md), [formatting and printing](format.md), [regular expressions](regex.md), [threads](threads.md#starting-and-joining-threads), [futures and asynchronous providers](futures.md), [senders, schedulers, scopes and tasks](execution.md), and [atomic waits, semaphores, latches, barriers, mutexes and condition variables](synchronization.md) | Many interfaces, ranges, concurrency, locale-specific naming, complex stream states, platform-specific file attributes, dynamic memory, and exception guarantees in partial headers and existing headers |
 | Runtime Environment | Linux glibc sysroot tooling, [Windows x64 tools, UCRT startup and MSVC interoperability](windows.md), native Apple Silicon linking and libSystem, [VM guest threads](vm.md#guest-threads) | Full-platform libc interfaces, all CRT entry points, native Windows ARM64 testing and wider macOS SDK coverage, and data race checking across alternative schedules |
@@ -363,11 +363,70 @@ base subobjects. Local lifetime extension, static backing storage and
 C++26 return diagnostics use this information. A reference member or
 an ordinary dereference can designate an unrelated object. In particular
 `array[i]` and `*(array + i)` need separate treatment for lifetime
-extension. Static storage covers comma expressions and conditional
-arms with the same projection. Different runtime-selected projection
-paths and their destruction order still need work. The
-[three-target tests](standards.md#constant-objects-lifetime-and-template-arguments)
-record execution and cl differences.
+extension.
+
+For [static and thread-local bindings](standards.md#reference-lifetimes-on-windows)
+the initializer selects which complete objects to construct. The
+compiler keeps them on the cleanup list until the binding succeeds.
+This also applies recursively to aggregate members and backing arrays
+of initializer lists. Each use of a default member initializer gets
+distinct storage when its temporary survives the full expression.
+An implicitly initialized array tail expands at most 65,536 such
+objects. Larger expansions give `E.init.limit`. Ordinary repeated
+values and references to shared objects still use a loop.
+
+A constructor cannot bind a reference member to a temporary through a
+member initializer. The check includes selected default member
+initializers, even for implicit and inherited constructors. This rule
+differs from aggregate initialization with braces. See
+[class.base.init](https://eel.is/c++draft/class.base.init) and
+[class.temporary](https://eel.is/c++draft/class.temporary).
+
+During constant evaluation, binding a reference to an object checks
+the address without loading its value or shrinking its array bounds.
+An empty base in the Microsoft layout can have a zero-byte extent.
+Its stride still distinguishes it from the position one past it.
+The same check applies to reference parameters and results. This
+checks designation and bounds, with further work needed on objects
+whose lifetimes restart in reused storage.
+
+## Native calls and x64 registers
+
+At `-O2` and `-O3`, the [optimizer](../src/ir/opt.cpp) can substitute
+a small straight-line function at a direct call. Arguments have already
+been evaluated, so repeated and unused parameters preserve the caller's
+side effects. The definition remains available for address-taking.
+Only local or ODR-equivalent definitions explicitly marked by the
+frontend qualify. Legacy CFIR, replaceable library fallbacks, DLL
+entries, variadic functions, vectorcall, stack allocations and
+`noinline` declarations keep their calls. The checked VM and WebAssembly
+do not perform this substitution. The pass limits growth per caller
+and considers newly simplified wrappers for at most two more rounds.
+
+The [x64 encoder](../src/backend/x64.cpp) can keep block-local integer
+and pointer values in R8 through R11 and forward a result in RAX to
+the next instruction. Calls, context saves, fixed-register operations
+and instructions that require memory restrict the available homes.
+Incoming arguments and values used in another block retain stack slots.
+The [COFF tests](../tests/backend.py) check section selection and unwind
+records for functions with and without local stack allocation.
+
+Measurements on three files from `e949bd2b` used C++23 and
+`x86_64-windows-msvc`. The first comparison optimized the same input
+with and without the optional `inline_candidate` property. The second
+passed byte-identical inlined CFIR to the encoders before and after
+`e9223b88` and summed the sizes of COFF text sections.
+
+| Source | Direct calls before | Direct calls after | Text bytes before register allocation | Text bytes after |
+| --- | ---: | ---: | ---: | ---: |
+| `src/ir/opt.cpp` | 2,344 | 2,082 | 323,839 | 227,189 |
+| `src/front/lookup.cpp` | 6,673 | 5,734 | 710,506 | 513,098 |
+| `src/front/init.cpp` | 3,518 | 3,071 | 384,817 | 276,234 |
+
+Direct calls decreased by 13.1% across these inputs. Inlining alone
+increased text from 1,398,525 to 1,419,162 bytes. Register allocation
+then reduced it to 1,016,521 bytes. Runtime performance needs a separate
+measurement.
 
 ## Program reachability
 

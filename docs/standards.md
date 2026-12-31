@@ -46,17 +46,17 @@ Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
 The [review list](../tests/conformance/requirements.toml) for the current
-test inventory at `ef28d929` has 1,203 entries, 140 implemented and
-1,063 partial. This is a selected subset. The totals apply edition
+test inventory at `e5ca2fa0` has 1,223 entries, 140 implemented and
+1,083 partial. This is a selected subset. The totals apply edition
 overrides and count a shared requirement once in each applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 16,566 | 1,572 / 2,464 | 92 | 917 |
-| C++23 | 17,852 | 1,795 / 3,003 | 123 | 956 |
-| C++26 | 20,477 | 2,153 / 3,460 | 137 | 1,063 |
+| C++20 | 16,744 | 1,572 / 2,464 | 92 | 936 |
+| C++23 | 18,030 | 1,795 / 3,003 | 123 | 975 |
+| C++26 | 20,656 | 2,153 / 3,460 | 137 | 1,083 |
 
-There are 20,583 distinct files. A clause label can cover many rules,
+There are 20,762 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -65,6 +65,39 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+## Reference lifetimes on Windows
+
+These are development builds on the same x64 host. The three cfcpp
+columns cover the VM, GNU ABI and Microsoft ABI. Execution uses both
+`-O0` and `-O2`. Each diagnostic is counted once per edition and target.
+The last three columns describe separate invocations of cl 19.52.37032.
+
+| Scope | Files | VM | Windows GNU | Windows MSVC | cl agreed | cl differed | cl internal errors |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Selected paths and nested aggregates, `68499267` | 85 | 484/484 | 484/484 | 484/484 | 87 | 106 | 60 |
+| Constructor reference members, `6340a2a5` | 25 | 102/102 | 102/102 | 102/102 | 27 | 48 | 0 |
+| Repeated defaults and reference bounds, `e949bd2b` | 37 | 195/195 | 195/195 | 195/195 | 57 | 45 | 9 |
+| Empty bases and reference calls, `e5ca2fa0` | 32 | 156/156 | 156/156 | 156/156 | 72 | 24 | 0 |
+
+The first group includes 34 earlier tests of static and thread-local
+bindings. In a serial C++20 retry, all 20 affected sources in that group
+reproduced C1001. The nine internal errors for repeated defaults came
+from three sources in three modes. In the constructor group, cl accepted
+all 16 negative examples in all three modes. Clang 19 rejected the 16
+C++20 examples. The [constructor rule](https://eel.is/c++draft/class.base.init)
+applies to the initializer actually selected by the constructor.
+
+The wider check with the repeated-default change covered 302 files,
+1,553/1,553 observations per target. The installed Microsoft
+`<string>` client subsequently exposed a missing distinction between
+a zero-sized base and a past-the-end address. The last row exercises
+that distinction. Its cl differences were eight accepted negative
+examples in each mode. See the
+[reference initialization rule](https://timsong-cpp.github.io/cppwp/n4861/dcl.ref)
+and [CWG 2823](https://cplusplus.github.io/CWG/issues/2823.html)
+on indirection. Some compilers also accept an invalid reference
+argument if its value is never read.
 
 ## Braced arguments and deduction on Windows
 
