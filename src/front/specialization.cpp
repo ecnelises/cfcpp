@@ -96,11 +96,13 @@ void Parser::register_explicit_specialization(Template &def, unsigned heads) {
   if (def.owner) {
     if (auto found = ctx.generic.find(def.name); found != ctx.generic.end()) {
       for (auto candidate : found->second) {
-        if (!candidate->record || candidate->partial ||
+        if (candidate->kind() != def.kind() || candidate->partial ||
             candidate->owner != def.owner)
           continue;
         if (primary)
-          diagnostic(def.loc, "ambiguous class template '" + def.name + "'",
+          diagnostic(def.loc,
+                     string("ambiguous ") + kind + " template '" + def.name +
+                         "'",
                      "E.template.specialization");
         primary = candidate;
       }

@@ -9811,3 +9811,27 @@ support = "partial"
 positive = ["language/global-decl-scope-named", "language/global-decl-scope-inline-ns", "language/global-decl-scope-static-member", "language/global-decl-scope-class-member"]
 negative = ["diagnostics/global-decl-scope-mismatched", "diagnostics/global-decl-scope-absent", "diagnostics/global-decl-scope-foreign", "diagnostics/global-decl-scope-nested", "diagnostics/global-decl-scope-absent-object", "diagnostics/global-decl-scope-foreign-object", "diagnostics/global-decl-scope-inner-object", "diagnostics/global-decl-scope-c-linkage", "diagnostics/global-decl-scope-imported"]
 boundary = ["language/global-decl-scope-instantiate", "language/global-decl-scope-specialize", "language/global-decl-scope-pointer"]
+
+[member-variable-template-select]
+clause = "temp.spec"
+claim = "Resolve out-of-class partial specializations of static member variable templates and select them using the primary template arguments."
+support = "partial"
+positive = ["templates/static-member-pattern-detection", "templates/static-member-pattern-pointer", "templates/static-member-pattern-namespace", "templates/static-member-pattern-nested-value", "templates/static-member-pattern-alias-value", "templates/static-member-pattern-local-namespace", "templates/static-member-pattern-sfinae", "templates/static-member-pattern-sfinae-ns", "templates/static-member-pattern-sfinae-alias", "templates/static-member-pattern-sfinae-nested", "templates/static-member-pattern-ordering", "templates/static-member-pattern-private", "templates/static-member-pattern-private-nested", "templates/static-member-pattern-private-init", "templates/static-member-pattern-array", "templates/static-member-pattern-auto", "templates/static-member-pattern-constraint"]
+negative = ["diagnostics/static-member-pattern-access", "diagnostics/static-member-pattern-alias-access", "diagnostics/static-member-pattern-absent", "diagnostics/static-member-pattern-non-template", "diagnostics/static-member-pattern-scope", "diagnostics/static-member-pattern-same", "diagnostics/static-member-pattern-ambiguous", "diagnostics/static-member-pattern-count"]
+boundary = ["templates/static-member-pattern-in-class", "templates/static-member-pattern-namespace-only", "templates/static-member-pattern-default"]
+
+[member-variable-template-heads]
+clause = "temp.mem"
+claim = "Preserve the outer class head, inner constraints and pattern when replaying a partial specialization inside the instantiated class."
+support = "partial"
+positive = ["templates/static-member-pattern-double-head", "templates/static-member-pattern-rename", "templates/static-member-pattern-sum", "templates/static-member-pattern-array-outer", "templates/static-member-pattern-default-outer", "templates/static-member-pattern-requires-outer", "templates/static-member-pattern-context", "templates/static-member-pattern-deeper", "templates/static-member-pattern-private-deeper", "templates/static-member-pattern-requires-deeper", "templates/static-member-pattern-array-deeper", "templates/static-member-pattern-default-ns", "templates/static-member-pattern-requires-ns", "templates/static-member-pattern-specialized", "templates/static-member-pattern-specialized-auto"]
+negative = ["diagnostics/static-member-pattern-private-outer", "diagnostics/static-member-pattern-private-deeper-use", "diagnostics/static-member-pattern-arity-outer", "diagnostics/static-member-pattern-arity-deeper", "diagnostics/static-member-pattern-same-ns", "diagnostics/static-member-pattern-missing-head", "diagnostics/static-member-pattern-extra-head", "diagnostics/static-member-pattern-extra-function"]
+boundary = ["templates/static-member-pattern-specialized-constraint", "templates/static-member-pattern-specialized-default"]
+
+[member-variable-explicit-specialization]
+clause = "temp.expl.spec"
+claim = "Resolve an explicit specialization of a static member variable template to one concrete argument list in one class."
+support = "partial"
+positive = ["templates/static-member-pattern-explicit", "templates/static-member-pattern-explicit-ns", "templates/static-member-pattern-explicit-nested", "templates/static-member-pattern-explicit-alias", "templates/static-member-pattern-explicit-heads", "templates/static-member-pattern-isolated", "templates/static-member-pattern-isolated-alias", "templates/static-member-pattern-explicit-default"]
+negative = ["diagnostics/static-member-pattern-late", "diagnostics/static-member-pattern-wrong-heads"]
+boundary = ["templates/static-member-pattern-explicit-local"]

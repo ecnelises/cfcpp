@@ -2165,9 +2165,11 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
         if (primary->partial || primary->variable != def.variable ||
             primary->record != def.record)
           continue;
-        if (primary->owner && !def.record &&
-            ((def.variable && action == Instantiation::Implicit) ||
-             !def.params.empty()))
+        // A static data member template can be partially or explicitly
+        // specialized at namespace scope. Resolve its class just as for
+        // a member class template, retaining the original access.
+        if (primary->owner && !def.record && !def.variable &&
+            !def.params.empty())
           continue;
         if (!encloses_namespace(primary->scope))
           diagnostic(loc, "specialization outside an enclosing namespace",
@@ -2237,9 +2239,9 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     }
   };
   skip_attributes(&prefix_attrs);
-  // A member class template has a second template-head. Retain it for
-  // replay in the enclosing specialization, but look through it when
-  // finding the class name before a base-clause or a final specifier.
+  // Retain a second template-head for replay in the enclosing class.
+  // Scan the declarator after that head, so a parenthesized constraint
+  // cannot be mistaken for a parameter list.
   const auto inner = pos;
   if (!owner && !def.params.empty() && is("template") && is("<", 1)) {
     ++pos;
@@ -2281,14 +2283,9 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     def.record = is("{") || is(":") || is("final") || is(";") || is("[");
     pos = saved;
   }
-  if (pos != inner && (!def.record || !dependent_member)) {
-    pos = inner;
+  if (pos != inner && !dependent_member)
     def.record = false;
-  }
-  def.alias = is("using");
-  if (heads > 0 && !def.params.empty() && !def.record)
-    diagnostic(loc, "unexpected template<> head before a non-class template",
-               "E.template.specialization");
+  def.alias = pos == inner && is("using");
   string raw_name;
   size_t member_qual = 0, member_qual_size = 0;
   if (def.record || def.alias) {
@@ -2504,7 +2501,7 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
           variable_name(pos);
           break;
         }
-        if ((owner || action != Instantiation::Implicit) && is("::"))
+        if (is("::"))
           qualifier_ids.emplace_back(last_open - 1, last_end);
         continue;
       }
@@ -2644,8 +2641,7 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     if (!owner && def.partial)
       while (qualifier_start > start && tokens[qualifier_start - 1].is("::")) {
         --qualifier_start;
-        if (def.variable && action != Instantiation::Implicit &&
-            !qualifier_ids.empty() &&
+        if (def.variable && !qualifier_ids.empty() &&
             qualifier_ids.back().second == qualifier_start) {
           qualifier_start = qualifier_ids.back().first;
           qualifier_ids.pop_back();
@@ -2659,8 +2655,17 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
     bool class_id = qualifier_start > start && qualifier_start < first &&
                     (tokens[qualifier_start - 1].is(">") ||
                      tokens[qualifier_start - 1].is(">>"));
-    qualified_member = !owner && first > start && tokens[first - 1].is("::") &&
-                       (!def.partial || (!def.variable && class_id));
+    // With two template-heads the final argument list belongs to a
+    // member specialization of a dependent class. Replay it with the
+    // inner head when the class arguments have been bound.
+    bool dependent_variable = def.variable && def.partial &&
+                              tokens[inner].is("template") &&
+                              !def.params.empty();
+    qualified_member =
+        !owner && first > start && tokens[first - 1].is("::") &&
+        (!def.partial || (!def.variable && class_id) || dependent_variable);
+    if (qualified_member && dependent_variable)
+      omitted = 0;
     if (qualified_member && def.params.empty() && !def.variable)
       def.partial = function_template_id;
     if (!owner && !qualified_member) {
@@ -2832,11 +2837,18 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   }
   bool static_specialization = qualified_member && def.variable &&
                                !def.partial && def.params.empty() && heads;
-  if (heads > 1 && (def.alias || (def.variable && !static_specialization)))
+  // An enclosing class specialization may contribute empty heads
+  // before the non-empty head of a member partial specialization.
+  bool member_partial = !owner && (def.record || def.variable) && def.partial &&
+                        !def.params.empty();
+  if (heads && !def.params.empty() && !def.record && !member_partial)
+    diagnostic(loc, "unexpected template<> head before a non-class template",
+               "E.template.specialization");
+  if (heads > 1 &&
+      (def.alias || (def.variable && !def.partial && !static_specialization)))
     diagnostic(loc, "unexpected extra template<> head",
                "E.template.specialization");
-  if (!owner && def.record && def.partial && !def.params.empty() &&
-      heads != enclosing_template_heads(def.owner))
+  if (member_partial && heads != enclosing_template_heads(def.owner))
     diagnostic(loc,
                "wrong number of template<> heads for '" + def.name + "'",
                "E.template.specialization");

@@ -2590,6 +2590,27 @@ bool Parser::merge_redeclaration(Template &def,
       return equivalent(primary.params, def.params, left, right, 0, this,
                         &primary, &def);
     };
+    // The specialization's template-id must fit the primary at its
+    // declaration, even if a later use would simply select the primary.
+    // Leave an unexpanded argument pack to deduction.
+    if (std::ranges::none_of(def.pattern, [](const Tokens &arg) {
+          return !arg.empty() && arg.back().is("...");
+        }))
+      for (auto primary : declarations) {
+        if (primary->partial || primary->kind() != def.kind() ||
+            (primary->name != def.name && !same_global_template(*primary)))
+          continue;
+        auto &params = primary->params;
+        auto n = def.pattern.size();
+        if ((n > params.size() && (params.empty() || !params.back().pack)) ||
+            (n < params.size() && !params[n].pack && !params[n].has_default()))
+          diagnostic(loc,
+                     "wrong number of template arguments in partial "
+                     "specialization of '" +
+                         def.name + "'",
+                     "E.template.specialization");
+        break;
+      }
     for (auto previous : declarations) {
       if (!previous->partial && previous->kind() == def.kind() &&
           (previous->name == def.name || same_global_template(*previous)) &&
