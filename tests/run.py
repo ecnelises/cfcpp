@@ -3312,22 +3312,37 @@ void pass() { take(Lock<int>{}); }
     def test_windows_ucrt_environment(self):
         narrow = 'int f(){return _putenv_s("VAR", "x");}'
         wide = 'int g(){return _wputenv_s(L"VAR", L"y");}'
+        tables = "char ***a() {return &_environ;} wchar_t ***b() {return &_wenviron;}"
         for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
             flags = (f"--target={target}", "-fsyntax-only", "-")
             for header in ("cstdlib", "stdlib.h", "cwchar", "wchar.h"):
                 text = f"#include <{header}>\n" + wide
                 if header in ("cstdlib", "stdlib.h"):
-                    text += narrow
+                    text += narrow + tables
                 with self.subTest(target=target, header=header):
                     tool("", *flags, input=text)
                     wrong = 'extern "C" long _wputenv_s(const wchar_t *, const wchar_t *);'
                     self.assertIn("E.sema", tool("", *flags, input=text + wrong, ok=False))
+            for header in ("cstdlib", "stdlib.h"):
+                text = f"#include <{header}>\n"
+                access = "char ***a(){return __p__environ();} wchar_t ***b(){return __p__wenviron();}"
+                best = "-D_CRT_BEST_PRACTICES_USAGE"
+                tool("", *flags, best, input=text + access)
+                self.assertIn("E.lookup.name", tool("", *flags, best, input=text + tables, ok=False))
+                tool("", *flags, best, "-D_CRT_V12_LEGACY_FUNCTIONALITY", input=text + tables)
+                legacy = text + "char ***p(){return &environ;}"
+                for year in (20, 23, 26):
+                    opts = (*flags, f"-std=c++{year}")
+                    tool("", *opts, input=legacy)
+                    tool("", *opts, "-D_CRT_DECLARE_NONSTDC_NAMES=1", input=legacy)
+                    strict = tool("", *opts, "-D_CRT_DECLARE_NONSTDC_NAMES=0", input=legacy, ok=False)
+                    self.assertIn("E.lookup.name", strict)
         headers = "#include <cstdlib>\n#include <cstring>\n#include <cwchar>\n"
         for target in ("vm", "x86_64-linux", "aarch64-darwin",
                        "x86_64-windows-gnu", "x86_64-windows-msvc"):
             extra = ("-ffreestanding",) if "windows" in target else ()
             flags = (f"--target={target}", "-std=c++20", *extra, "-fsyntax-only", "-")
-            for source in (narrow, wide, 'int h(){return _wgetenv(L"a") != nullptr;}'):
+            for source in (narrow, wide, tables, 'int h(){return _wgetenv(L"a") != nullptr;}'):
                 self.assertIn("E.lookup.name", tool("", *flags, input=headers + source, ok=False))
 
     def test_windows_ucrt_string_compare(self):

@@ -5,6 +5,10 @@
 #include <cwchar>
 
 #ifdef PROVIDER
+bool same_tables(char ***a, wchar_t ***b) {
+  return a == &_environ && b == &_wenviron && a == __p__environ() &&
+         b == __p__wenviron();
+}
 char *read_env(const char *key, std::size_t *count) {
   char *p = nullptr;
   return _dupenv_s(&p, count, key) ? nullptr : p;
@@ -21,6 +25,7 @@ int consume(char *a, wchar_t *b) {
   return ok ? 42 : 1;
 }
 #else
+bool same_tables(char ***, wchar_t ***);
 char *read_env(const char *, std::size_t *);
 wchar_t *read_env(const wchar_t *, std::size_t *);
 int consume(char *, wchar_t *);
@@ -29,6 +34,8 @@ int main() {
   const wchar_t *wide = L"CFCPP_TEST_WIDE";
   if (_putenv_s(key, "first") || _wputenv_s(wide, L"\u4e2d\u6587"))
     return 2;
+  if (!same_tables(&_environ, &_wenviron))
+    return 7;
   std::size_t n = 0, m = 0;
   char *a = read_env(key, &n);
   wchar_t *b = read_env(wide, &m);
@@ -45,6 +52,8 @@ int main() {
   if (_putenv_s(key, "") || _wputenv_s(wide, L"") ||
       read_env(key, &n) || read_env(wide, &m) || n || m)
     return 6;
+  if (!same_tables(__p__environ(), __p__wenviron()))
+    return 8;
   return consume(a, b);
 }
 #endif

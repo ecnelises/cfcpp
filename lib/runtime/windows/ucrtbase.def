@@ -180,6 +180,8 @@ EXPORTS
     strtoll
     strtoul
     strtoull
+    __p__environ
+    __p__wenviron
     getenv
     getenv_s
     _dupenv_s

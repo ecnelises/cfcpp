@@ -35,11 +35,23 @@ unsigned _set_abort_behavior(unsigned, unsigned);
 #if defined(_WIN32) && __STDC_HOSTED__ && !defined(__CFCPP_VM__)
 #include <__cf/windows_environment>
 extern "C" {
+char ***__p__environ();
+wchar_t ***__p__wenviron();
 int _putenv(const char *);
 errno_t _putenv_s(const char *, const char *);
 errno_t getenv_s(std::size_t *, char *, std::size_t, const char *);
 errno_t _dupenv_s(char **, std::size_t *, const char *);
 }
+// UCRT owns both tables and may replace either on an environment change.
+// Re-read the pointer from the CRT each time, including after _wgetenv
+// initializes the wide table in a narrow-startup program.
+#if !defined(_CRT_BEST_PRACTICES_USAGE) || defined(_CRT_V12_LEGACY_FUNCTIONALITY)
+#define _environ (*__p__environ())
+#define _wenviron (*__p__wenviron())
+#if defined(_CRT_DECLARE_NONSTDC_NAMES) ? _CRT_DECLARE_NONSTDC_NAMES : !__STDC__
+#define environ _environ
+#endif
+#endif
 #endif
 namespace std {
 struct div_t {

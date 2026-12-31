@@ -716,6 +716,23 @@ def check_ucrt_environment(driver, exe, target):
 #include <stdlib.h>
 #include <wchar.h>
 #include <string.h>
+int environment_entries() {
+  auto narrow = [] { return _environ; }();
+  auto wide = [] {
+    _wgetenv(L"CFCPP_ENV_W");
+    return _wenviron;
+  }();
+  bool a = false, b = false;
+  if (narrow && wide) {
+    for (; *narrow; ++narrow)
+      if (!strcmp(*narrow, "CFCPP_ENV_A=env"))
+        a = true;
+    for (; *wide; ++wide)
+      if (!wcscmp(*wide, L"CFCPP_ENV_W=\u6D4B\u8BD5"))
+        b = true;
+  }
+  return int(a) + int(b);
+}
 int main() {
   char raw[] = {'a', 'b'};
   wchar_t wide[] = {L'x', L'y'};
@@ -727,6 +744,9 @@ int main() {
   const wchar_t *wkey = L"CFCPP_ENV_W";
   if (_putenv_s(key, "env") || _wputenv_s(wkey, L"\u6D4B\u8BD5"))
     return 2;
+  if (&_environ != __p__environ() || &_wenviron != __p__wenviron() ||
+      environment_entries() != 2)
+    return 7;
   size_t n = 0, m = 0;
   if (getenv_s(&n, nullptr, 0, key) || n != 4 ||
       _wgetenv_s(&m, nullptr, 0, wkey) || m != 3)
@@ -743,6 +763,8 @@ int main() {
       getenv_s(&n, a, 4, key) || _wgetenv_s(&m, b, 3, wkey) ||
       n || m || *a || *b || _wgetenv(wkey) || getenv(key))
     return 6;
+  if (environment_entries() != 0)
+    return 8;
   return 42;
 }
 """

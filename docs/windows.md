@@ -1583,7 +1583,16 @@ length probes, tokenization, truncation and explicit sizes. Bound checks
 and invalid parameter handling belong to the active CRT. The
 [environment test](../tests/abi/msvc_environment.cpp) covers the ownership
 of narrow and wide environment copies when the process updates or deletes
-a variable.
+a variable. Hosted native `<cstdlib>` and `<stdlib.h>` read `_environ`
+and `_wenviron` through UCRT accessors. The narrow and wide tables can
+move after an update. In a program with narrow startup, call `_wgetenv`
+before enumerating the wide table. The mixed-object test compares the
+addresses of both pointer slots across the cl and cfcpp boundary.
+
+Defining `_CRT_DECLARE_NONSTDC_NAMES=0` hides the `environ` alias.
+Defining `_CRT_BEST_PRACTICES_USAGE` without
+`_CRT_V12_LEGACY_FUNCTIONALITY` hides the table macros, leaving the
+two accessors available. Freestanding and VM builds omit this interface.
 
 The bundled headers and SDK agree on the UCRT `_Mbstatet` definition.
 [Mixed objects](../tests/abi/msvc_mbstate.cpp) pass and return the state
