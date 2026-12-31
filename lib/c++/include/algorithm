@@ -136,22 +136,33 @@ constexpr bool lexicographical_compare(I a, I end, J b, J stop) {
   return a == end && b != stop;
 }
 template <class I, class O> constexpr O copy(I first, I last, O out) {
-  while (first != last)
-    *out++ = *first++;
+  for (; first != last; ++first) {
+    *out = *first;
+    ++out;
+  }
   return out;
 }
 template <class I, class D, class O> constexpr O copy_n(I first, D n, O out) {
-  while (n > 0) {
-    *out++ = *first++;
-    --n;
+  auto remaining = +n;
+  if (remaining > 0) {
+    *out = *first;
+    ++out;
+    // Do not consume an extra value from a single-pass input.
+    while (--remaining > 0) {
+      ++first;
+      *out = *first;
+      ++out;
+    }
   }
   return out;
 }
 template <class I, class O, class P>
 constexpr O copy_if(I first, I last, O out, P pred) {
   for (; first != last; ++first)
-    if (pred(*first))
-      *out++ = *first;
+    if (pred(*first)) {
+      *out = *first;
+      ++out;
+    }
   return out;
 }
 template <class I, class O> constexpr O copy_backward(I first, I last, O out) {
@@ -161,31 +172,36 @@ template <class I, class O> constexpr O copy_backward(I first, I last, O out) {
 }
 template <class I, class T __CF_CLASSIC_DEFAULT>
 constexpr void fill(I first, I last, const T &value) {
-  while (first != last)
-    *first++ = value;
+  for (; first != last; ++first)
+    *first = value;
 }
 template <class I, class D, class T __CF_CLASSIC_DEFAULT>
 constexpr I fill_n(I first, D n, const T &value) {
-  while (n > 0) {
-    *first++ = value;
-    --n;
+  for (auto remaining = +n; remaining > 0; --remaining) {
+    *first = value;
+    ++first;
   }
   return first;
 }
 template <class I, class F> constexpr void generate(I first, I last, F op) {
-  while (first != last)
-    *first++ = op();
+  for (; first != last; ++first)
+    *first = op();
 }
 template <class I, class O, class F>
 constexpr O transform(I first, I last, O dst, F op) {
-  while (first != last)
-    *dst++ = op(*first++);
+  for (; first != last; ++first) {
+    *dst = op(*first);
+    ++dst;
+  }
   return dst;
 }
 template <class I, class J, class O, class F>
 constexpr O transform(I first, I last, J other, O dst, F op) {
-  while (first != last)
-    *dst++ = op(*first++, *other++);
+  for (; first != last; ++first) {
+    *dst = op(*first, *other);
+    ++other;
+    ++dst;
+  }
   return dst;
 }
 template <class I, class T __CF_CLASSIC_DEFAULT>
@@ -243,8 +259,10 @@ template <class I> constexpr void reverse(I first, I last) {
   }
 }
 template <class I, class O> constexpr O reverse_copy(I first, I last, O out) {
-  while (first != last)
-    *out++ = *--last;
+  while (first != last) {
+    *out = *--last;
+    ++out;
+  }
   return out;
 }
 } // namespace std
