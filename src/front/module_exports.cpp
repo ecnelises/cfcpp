@@ -345,12 +345,7 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
             frow["return_expr"] = fp.return_expr->json();
           if (!fp.deletion_message.empty())
             frow["deletion_message"] = fp.deletion_message;
-          if (fp.deduced_result != DeducedType::None)
-            frow["deduced_result"] =
-                fp.deduced_result == DeducedType::DecltypeAuto
-                    ? "decltype(auto)"
-                    : "auto";
-          else
+          if (!describe_deduced_result(frow, fp.result))
             frow["result"] = type_pattern(fp.result, domains);
           if (fp.trailing_constraint)
             frow["trailing_constraint"] = fp.trailing_constraint->json();
@@ -638,12 +633,7 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                   mrow["return_expr"] = m.return_expr->json();
                 if (!m.deletion_message.empty())
                   mrow["deletion_message"] = m.deletion_message;
-                if (m.deduced_result != DeducedType::None)
-                  mrow["deduced_result"] =
-                      m.deduced_result == DeducedType::DecltypeAuto
-                          ? "decltype(auto)"
-                          : "auto";
-                else
+                if (!describe_deduced_result(mrow, m.result))
                   mrow["result"] = type_pattern(m.result, domains);
                 if (m.ref_qualifier != K::Void)
                   mrow["ref"] =
@@ -680,12 +670,7 @@ Json ModuleGraph::export_index(const PublicNames &names, bool semantic,
                     {"constexpr", mt.is_constexpr},
                     {"consteval", mt.is_consteval},
                     {"noexcept", mt.is_noexcept}};
-                if (mt.deduced_result != DeducedType::None)
-                  mtrow["deduced_result"] =
-                      mt.deduced_result == DeducedType::DecltypeAuto
-                          ? "decltype(auto)"
-                          : "auto";
-                else
+                if (!describe_deduced_result(mtrow, mt.result))
                   mtrow["result"] = type_pattern(mt.result, domains);
                 if (mt.ref_qualifier != K::Void)
                   mtrow["ref"] =

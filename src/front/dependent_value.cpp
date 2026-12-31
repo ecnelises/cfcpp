@@ -283,6 +283,21 @@ Json DependentValue::json(bool field_initializer) const {
   auto site = loc;
   site.site = 0;
   Json result{{"location", site.json()}};
+  // Keep each component separate in the image. An unqualified member
+  // keeps its original string representation.
+  auto member_name = [](const string &name) -> Json {
+    if (!name.contains("::"))
+      return name;
+    Json::Array path;
+    size_t start = 0;
+    for (;;) {
+      auto end = name.find("::", start);
+      path.emplace_back(name.substr(start, end - start));
+      if (end == string::npos)
+        return path;
+      start = end + 2;
+    }
+  };
   auto local_type = [&] {
     if (let_self)
       result["self"] = true;
@@ -325,7 +340,9 @@ Json DependentValue::json(bool field_initializer) const {
                                    {"type", param.type.json()}});
     }
     result["parameters"] = std::move(parameters);
-    if (lambda->result)
+    if (type_query)
+      result["result"] = type_image(type_query).at("pattern");
+    else if (lambda->result)
       result["result"] = lambda->result->json();
     else
       result["deduced_result"] =
@@ -426,12 +443,12 @@ Json DependentValue::json(bool field_initializer) const {
       args.push_back(a->json());
     result["kind"] = op == "." ? "dot-call" : "arrow-call";
     result["object"] = left->json();
-    result["callee"] = callee_name;
+    result["callee"] = member_name(callee_name);
     result["arguments"] = std::move(args);
   } else if ((op == "." || op == "->") && left && !field_name.empty()) {
     result["kind"] = op == "." ? "member" : "arrow";
     result["object"] = left->json();
-    result["name"] = field_name;
+    result["name"] = member_name(field_name);
   } else if (expansion && left) {
     result["kind"] = op;
     auto describe = [](Json &out, PackExpansion::Slot slot) {
@@ -2007,7 +2024,8 @@ struct ValueReader : ValueScope {
       node->left = std::move(sub);
       return node;
     } else if (token.is("this") && allow_this && input.size() >= 2 &&
-               input[0].is("->") && input[1].id()) {
+               input[0].is("->") && input[1].id() &&
+               (input.size() < 3 || !input[2].is("::"))) {
       next();
       auto &member = next();
       if (!input.empty() && input.front().is("(")) {
@@ -2307,14 +2325,28 @@ struct ValueReader : ValueScope {
         if (++nodes > 512)
           return {};
         auto &op_tok = next();
-        bool explicit_id = input.front().is("template");
-        if (explicit_id) {
-          next();
-          if (input.size() < 3 || !input[0].id() || keyword(input[0].text) ||
-              !input[1].is("<"))
+        string member;
+        bool explicit_id = false;
+        for (unsigned i = 0;; ++i) {
+          if (i == 32 || input.empty())
             return {};
+          explicit_id = input.front().is("template");
+          if (explicit_id)
+            next();
+          if (input.empty() || !input.front().id() ||
+              keyword(input.front().text))
+            return {};
+          member += next().text;
+          if (explicit_id) {
+            if (input.empty() || !input.front().is("<"))
+              return {};
+            break;
+          }
+          if (input.empty() || !input.front().is("::"))
+            break;
+          next();
+          member += "::";
         }
-        auto &mem_tok = next();
         auto next_node = std::make_shared<DependentValue>();
         next_node->loc = op_tok.loc;
         next_node->op = op_tok.text;
@@ -2332,10 +2364,10 @@ struct ValueReader : ValueScope {
           if (!call_arguments(parsed_args, depth))
             return {};
           next_node->is_member_call = true;
-          next_node->callee_name = mem_tok.text;
+          next_node->callee_name = std::move(member);
           next_node->call_args = std::move(parsed_args);
         } else {
-          next_node->field_name = mem_tok.text;
+          next_node->field_name = std::move(member);
         }
         result = std::move(next_node);
       } else if (input.front().is("(") && allow_lambda) {
@@ -3979,6 +4011,43 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         return std::unexpected(e);
       }
     }
+    auto select_member = [&](Expr target, const string &id,
+                             bool read_arguments) {
+      if (node.op == "->")
+        target = p.deref(p.arrow_pointer(target, node.loc), node.loc);
+      if (target->type && target->type->object())
+        p.complete_class(target->type, node.loc);
+      if (!id.contains("::") || !target->type || !target->type->object())
+        return p.member(target, id, node.loc, false, read_arguments);
+
+      string name;
+      Ty qualifier = nullptr;
+      {
+        p.scopes.push_back(scope);
+        struct Leave {
+          Parser &parser;
+          ~Leave() { parser.leave(); }
+        } leave{p};
+        size_t start = 0;
+        for (;;) {
+          auto end = id.find("::", start);
+          name += id.substr(start, end - start);
+          if (end == string::npos)
+            break;
+          qualifier = start ? nullptr
+                            : p.bind_member_qualifier(target->type->record,
+                                                      name, node.loc);
+          if (!qualifier) {
+            p.require_type_access(name, node.loc);
+            qualifier = p.resolve_qualifier(name, node.loc);
+          }
+          name += "::";
+          start = end + 2;
+        }
+      }
+      return p.member(target, name, node.loc, false, read_arguments, nullptr,
+                      qualifier);
+    };
     if ((node.op == "." || node.op == "->") && node.left &&
         node.is_member_call && !node.callee_name.empty()) {
       auto base = self_fn(self_fn, *node.left);
@@ -3988,13 +4057,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       if (auto result = call_arguments(eval_args); !result)
         return std::unexpected(result.error());
       try {
-        Expr target = *base;
-        if (node.op == "->")
-          target = p.deref(p.arrow_pointer(target, node.loc), node.loc);
-        if (target->type && target->type->object())
-          p.complete_class(target->type, node.loc);
-        auto callee =
-            p.member(target, node.callee_name, node.loc, false, false);
+        auto callee = select_member(*base, node.callee_name, false);
         vector<TemplateArgument> resolved;
         if (node.callee_template_args) {
           auto r =
@@ -4016,12 +4079,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       if (!base)
         return base;
       try {
-        Expr target = *base;
-        if (node.op == "->")
-          target = p.deref(p.arrow_pointer(target, node.loc), node.loc);
-        if (target->type && target->type->object())
-          p.complete_class(target->type, node.loc);
-        return p.member(target, node.field_name, node.loc, false, true);
+        return select_member(*base, node.field_name, true);
       } catch (const Error &e) {
         return failure(e.what(), e.code.empty() ? "E.init.member" : e.code,
                        node.loc);

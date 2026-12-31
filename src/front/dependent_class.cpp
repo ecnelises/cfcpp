@@ -1427,29 +1427,16 @@ DependentClass::parse(Context &ctx, const Template &def,
       auto ret_type_toks = has_trailing_ret
                                ? members.subspan(tr_start, tr_end - tr_start)
                                : members.subspan(s, (scan - 1) - s);
-      DeducedType deduced_result = DeducedType::None;
-      DependentType parsed_res;
-      if (!has_trailing_ret && ret_type_toks.size() == 1 &&
-          ret_type_toks[0].is("auto")) {
-        deduced_result = DeducedType::Auto;
-      } else if (!has_trailing_ret && ret_type_toks.size() == 4 &&
-                 ret_type_toks[0].is("decltype") && ret_type_toks[1].is("(") &&
-                 ret_type_toks[2].is("auto") && ret_type_toks[3].is(")")) {
-        deduced_result = DeducedType::DecltypeAuto;
-      } else {
-        auto res_type =
-            DependentType::parse(ctx, combined_def, ret_type_toks, 0,
-                                 body[1].text, nullptr, false, &visible);
-        if (!res_type)
-          return {};
-        parsed_res = std::move(*res_type);
-      }
+      auto parsed_res =
+          DependentType::parse(ctx, combined_def, ret_type_toks, 0,
+                               body[1].text, nullptr, true, &visible);
+      if (!parsed_res)
+        return {};
       PendingMemberTemplate pmt;
       pmt.mt.name = mname_tok.text;
       pmt.mt.loc = mname_tok.loc;
       pmt.mt.template_params = std::move(inner_def.params);
-      pmt.mt.result = std::move(parsed_res);
-      pmt.mt.deduced_result = deduced_result;
+      pmt.mt.result = std::move(*parsed_res);
       pmt.mt.constraint_expr = std::move(constraint_expr);
       pmt.mt.access = current_access;
       pmt.mt.is_static = saw_static;
@@ -2166,9 +2153,9 @@ DependentClass::parse(Context &ctx, const Template &def,
                     has_trailing_ret
                         ? members.subspan(tr_start, tr_end - tr_start)
                         : members.subspan(s, name_start - s);
-                auto res_type = DependentType::parse(ctx, def, ret_type_toks, 0,
-                                                     body[1].text, nullptr,
-                                                     false, &visible);
+                auto res_type =
+                    DependentType::parse(ctx, def, ret_type_toks, 0,
+                                         body[1].text, nullptr, true, &visible);
                 if (!res_type)
                   return {};
                 Method dm;
@@ -2220,30 +2207,15 @@ DependentClass::parse(Context &ctx, const Template &def,
                       has_trailing_ret
                           ? members.subspan(tr_start, tr_end - tr_start)
                           : members.subspan(s, name_start - s);
-                  DeducedType deduced_result = DeducedType::None;
-                  DependentType parsed_res;
-                  if (!has_trailing_ret && ret_type_toks.size() == 1 &&
-                      ret_type_toks[0].is("auto")) {
-                    deduced_result = DeducedType::Auto;
-                  } else if (!has_trailing_ret && ret_type_toks.size() == 4 &&
-                             ret_type_toks[0].is("decltype") &&
-                             ret_type_toks[1].is("(") &&
-                             ret_type_toks[2].is("auto") &&
-                             ret_type_toks[3].is(")")) {
-                    deduced_result = DeducedType::DecltypeAuto;
-                  } else {
-                    auto res_type = DependentType::parse(
-                        ctx, def, ret_type_toks, 0, body[1].text, nullptr,
-                        false, &visible);
-                    if (!res_type)
-                      return {};
-                    parsed_res = std::move(*res_type);
-                  }
+                  auto parsed_res = DependentType::parse(
+                      ctx, def, ret_type_toks, 0, body[1].text, nullptr, true,
+                      &visible);
+                  if (!parsed_res)
+                    return {};
                   PendingMethod pm;
                   pm.method.name = std::move(mname);
                   pm.method.loc = mloc;
-                  pm.method.result = std::move(parsed_res);
-                  pm.method.deduced_result = deduced_result;
+                  pm.method.result = std::move(*parsed_res);
                   pm.method.access = current_access;
                   pm.method.is_static = saw_static;
                   pm.method.is_const = is_const;
@@ -2502,7 +2474,7 @@ DependentClass::parse(Context &ctx, const Template &def,
       return false;
     if (deleted)
       return true;
-    bool deduced = method.deduced_result != DeducedType::None;
+    bool deduced = method.result.deduced();
     bool is_void = !deduced && method.result.fixed &&
                    method.result.fixed->k == K::Void &&
                    method.result.layers.empty();
@@ -2731,24 +2703,12 @@ DependentFunction::parse(Context &ctx, const Template &def) {
   auto ret_type_toks = has_trailing_ret
                            ? body.subspan(tr_start, tr_end - tr_start)
                            : body.subspan(s, (scan - 1) - s);
-  DeducedType deduced_result = DeducedType::None;
-  DependentType parsed_res;
-  if (!has_trailing_ret && ret_type_toks.size() == 1 &&
-      ret_type_toks[0].is("auto")) {
-    deduced_result = DeducedType::Auto;
-  } else if (!has_trailing_ret && ret_type_toks.size() == 4 &&
-             ret_type_toks[0].is("decltype") && ret_type_toks[1].is("(") &&
-             ret_type_toks[2].is("auto") && ret_type_toks[3].is(")")) {
-    deduced_result = DeducedType::DecltypeAuto;
-  } else {
-    auto res_type = DependentType::parse(ctx, def, ret_type_toks);
-    if (!res_type)
-      return {};
-    parsed_res = std::move(*res_type);
-  }
+  auto parsed_res =
+      DependentType::parse(ctx, def, ret_type_toks, 0, {}, nullptr, true);
+  if (!parsed_res)
+    return {};
   fn->loc = fname_tok.loc;
-  fn->result = std::move(parsed_res);
-  fn->deduced_result = deduced_result;
+  fn->result = std::move(*parsed_res);
   fn->is_constexpr = saw_constexpr;
   fn->is_consteval = saw_consteval;
   fn->is_inline = saw_inline;
@@ -2764,7 +2724,7 @@ DependentFunction::parse(Context &ctx, const Template &def) {
   }
   if (!is_deleted && !declaration_only) {
     auto ret_tokens = body.subspan(ret_start, ret_end - ret_start);
-    bool is_deduced = fn->deduced_result != DeducedType::None;
+    bool is_deduced = fn->result.deduced();
     bool is_void = !is_deduced && fn->result.fixed &&
                    fn->result.fixed->k == K::Void && fn->result.layers.empty();
     fn->return_expr = DependentValue::parse_return_body(
@@ -2784,7 +2744,8 @@ void emit_canonical_id(Tokens &out, const string &s, const Loc &l,
   out.push_back(std::move(tok));
 }
 
-void emit_canonical_qualified(Tokens &out, const string &full, const Loc &l) {
+void emit_canonical_qualified(Tokens &out, const string &full, const Loc &l,
+                              bool member = false, bool explicit_id = false) {
   if (full.contains(' ')) {
     size_t pos = 0;
     while (pos < full.size()) {
@@ -2799,12 +2760,14 @@ void emit_canonical_qualified(Tokens &out, const string &full, const Loc &l) {
     }
     return;
   }
-  if (full.contains("::"))
+  if (!member && full.contains("::"))
     out.push_back({Kind::Punct, "::", l});
   size_t pos = 0;
   while (pos < full.size()) {
     auto next = full.find("::", pos);
     if (next == string::npos) {
+      if (explicit_id)
+        emit_canonical_id(out, "template", l);
       emit_canonical_id(out, full.substr(pos), l);
       break;
     }
@@ -2999,7 +2962,10 @@ void emit_canonical_value(Tokens &out, const Template &def,
         punct(")");
       }
     }
-    if (lambda.result) {
+    if (v.type_query) {
+      punct("->");
+      emit_pattern(v.type_query);
+    } else if (lambda.result) {
       punct("->");
       emit_type(inner, *lambda.result, v.loc);
     } else if (lambda.deduced_result == DeducedType::DecltypeAuto) {
@@ -3260,9 +3226,8 @@ void emit_canonical_value(Tokens &out, const Template &def,
     if (v.is_member_call) {
       emit_canonical_value(out, def, *v.left);
       out.push_back({Kind::Punct, v.op, v.loc});
-      if (v.callee_template_args)
-        emit_canonical_id(out, "template", v.loc);
-      emit_canonical_id(out, v.callee_name, v.loc);
+      emit_canonical_qualified(out, v.callee_name, v.loc, true,
+                               v.callee_template_args.has_value());
     } else if (v.call_lookup != DependentValue::CallLookup::Qualified)
       emit_canonical_id(out, unqualified(v.callee_name), v.loc);
     else {
@@ -3290,7 +3255,7 @@ void emit_canonical_value(Tokens &out, const Template &def,
   } else if ((v.op == "." || v.op == "->") && v.left && !v.field_name.empty()) {
     emit_canonical_value(out, def, *v.left);
     out.push_back({Kind::Punct, v.op, v.loc});
-    emit_canonical_id(out, v.field_name, v.loc);
+    emit_canonical_qualified(out, v.field_name, v.loc, true);
   } else if (v.op == "[]" && v.left && v.right) {
     emit_canonical_value(out, def, *v.left);
     out.push_back({Kind::Punct, "[", v.loc});
@@ -3337,7 +3302,14 @@ void emit_canonical_type_named(Tokens &out, const Template &def,
     emit_canonical_id(out, "__unaligned", dt.loc);
   if (!dt.member_path.empty())
     emit_canonical_id(out, "typename", dt.loc);
-  if (dt.self_type) {
+  if (dt.placeholder == DeducedType::Auto) {
+    emit_canonical_id(out, "auto", dt.loc);
+  } else if (dt.placeholder == DeducedType::DecltypeAuto) {
+    emit_canonical_id(out, "decltype", dt.loc);
+    out.push_back({Kind::Punct, "(", dt.loc});
+    emit_canonical_id(out, "auto", dt.loc);
+    out.push_back({Kind::Punct, ")", dt.loc});
+  } else if (dt.self_type) {
     emit_canonical_id(out, string(unqualified(def.name)), dt.loc);
   } else if (dt.ttp_param) {
     emit_canonical_id(out, def.params[*dt.ttp_param].name, dt.loc, true);
@@ -3469,16 +3441,7 @@ Tokens DependentFunction::canonical_signature(const Template &def) const {
     emit_canonical_id(out, "consteval", loc);
   if (is_inline)
     emit_canonical_id(out, "inline", loc);
-  if (deduced_result == DeducedType::Auto) {
-    emit_canonical_id(out, "auto", loc);
-  } else if (deduced_result == DeducedType::DecltypeAuto) {
-    emit_canonical_id(out, "decltype", loc);
-    out.push_back({Kind::Punct, "(", loc});
-    emit_canonical_id(out, "auto", loc);
-    out.push_back({Kind::Punct, ")", loc});
-  } else {
-    emit_canonical_type(out, def, result);
-  }
+  emit_canonical_type(out, def, result);
   emit_canonical_id(out, string(unqualified(def.name)), loc);
   out.push_back({Kind::Punct, "(", loc});
   for (size_t i = 0; i < params.size(); ++i) {

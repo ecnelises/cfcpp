@@ -10129,3 +10129,19 @@ claim = "Evaluate the right operand before the destination for built-in compound
 support = "partial"
 positive = ["language/assignment-sequence-conversion", "language/assignment-sequence-postfix", "language/assignment-sequence-subscript", "language/assignment-sequence-throw", "language/assignment-sequence-both", "language/assignment-sequence-member", "language/assignment-sequence-explicit", "language/assignment-sequence-free", "language/assignment-sequence-assignment"]
 boundary = ["language/assignment-sequence-constant", "language/assignment-sequence-unwind", "language/assignment-sequence-virtual", "language/assignment-sequence-result", "language/assignment-sequence-throw-conversion", "language/assignment-sequence-nested"]
+
+[import-qualified-object-paths]
+clause = "module.import"
+claim = "Bind dependent qualified object members in imported templates, including base dispatch, enum qualifiers, member templates and requirements."
+support = "partial"
+positive = ["modules/semantic-path-virtual", "modules/semantic-path-enum", "modules/semantic-path-bases", "modules/semantic-path-dependent", "modules/semantic-path-member-template", "modules/semantic-path-this"]
+negative = ["modules/semantic-path-reject-alias", "modules/semantic-path-reject-foreign", "modules/semantic-path-reject-template", "modules/semantic-path-reject-write"]
+boundary = ["modules/semantic-path-pointer", "modules/semantic-path-requirement", "modules/semantic-path-surrogate"]
+
+[import-deduced-return-declarators]
+clause = "module.import"
+claim = "Keep pointer and reference layers and const qualifiers during return deduction in imported templates, methods and lambdas."
+support = "partial"
+positive = ["modules/semantic-result-reference", "modules/semantic-result-qualified", "modules/semantic-result-forward", "modules/semantic-result-pointer", "modules/semantic-result-slot", "modules/semantic-result-member", "modules/semantic-result-method-template", "modules/semantic-result-trailing", "modules/semantic-result-lambda-ref", "modules/semantic-result-lambda-pointer"]
+negative = ["modules/semantic-result-reject-write", "modules/semantic-result-reject-slot", "modules/semantic-result-reject-lambda"]
+boundary = ["modules/semantic-result-array", "modules/semantic-result-collapse", "modules/semantic-result-lambda-generic", "modules/semantic-result-lambda-local", "modules/semantic-result-lambda-const"]

@@ -724,6 +724,9 @@ struct PatternReader {
   Pattern pattern(const Json &row, const Parameters &visible,
                   unsigned depth = 0, bool allow_self = false,
                   bool allow_placeholder = false) const;
+  Pattern return_type(const Json &row, const Parameters &visible,
+                      const Loc &loc, bool allow_self = false,
+                      bool conversion = false) const;
   Pattern constant_type(const Json &row, const Parameters &visible,
                         const Loc &loc) const;
   using TemplateParameter = ModuleDeclarations::TemplateParameter;
@@ -1114,6 +1117,23 @@ std::shared_ptr<DependentValue> PatternReader::value(
         out.push_back(std::move(a));
       }
     };
+    auto read_member_name = [&](const Json &id) -> string {
+      if (auto path = std::get_if<Json::Array>(&id.data)) {
+        require(!visible.empty() && !ordinary_params && path->size() >= 2 &&
+                path->size() <= 32);
+        string name;
+        for (auto &component : *path) {
+          identifier(component.str(), dialect);
+          if (!name.empty())
+            name += "::";
+          name += component.str();
+        }
+        return name;
+      }
+      auto &name = id.str();
+      require(!name.empty() && !name.contains("::") && !keyword(name));
+      return name;
+    };
     auto read_template_arguments = [&] {
       if (part.get("template_args").null())
         return;
@@ -1318,6 +1338,13 @@ std::shared_ptr<DependentValue> PatternReader::value(
         require(result == "auto" || result == "decltype(auto)");
         spec->deduced_result =
             result == "auto" ? DeducedType::Auto : DeducedType::DecltypeAuto;
+      } else if (part.at("result").at("kind").str() == "auto") {
+        require(part.get("deduced_result").null());
+        auto use = std::make_shared<DependentValue::TypeUse>();
+        use->image = return_type(part, inner, node->loc);
+        for (auto &layer : use->image.layers)
+          require(layer.kind != K::Array);
+        node->type_query = std::move(use);
       } else {
         require(part.get("deduced_result").null());
         spec->deduced_result = DeducedType::None;
@@ -1652,23 +1679,19 @@ std::shared_ptr<DependentValue> PatternReader::value(
         node->type_query_param = size_t(i);
       }
     } else if (kind == "dot-call" || kind == "arrow-call") {
-      auto &cname = part.at("callee").str();
-      require(!cname.empty() && !cname.contains("::") && !keyword(cname));
       auto &args = part.at("arguments").array();
       require(args.size() <= 16);
       node->op = kind == "dot-call" ? "." : "->";
       node->is_member_call = true;
-      node->callee_name = cname;
+      node->callee_name = read_member_name(part.at("callee"));
       node->left = self(self, part.at("object"), depth + 1);
       read_template_arguments();
       for (auto &a : args)
         node->call_args.push_back(
             self(self, a, depth + 1, false, false, false, false, true));
     } else if (kind == "member" || kind == "arrow") {
-      auto &fname = part.at("name").str();
-      require(!fname.empty() && !fname.contains("::") && !keyword(fname));
       node->op = kind == "member" ? "." : "->";
-      node->field_name = fname;
+      node->field_name = read_member_name(part.at("name"));
       node->left = self(self, part.at("object"), depth + 1);
     } else if (kind == "subscript") {
       node->op = "[]";
@@ -1986,7 +2009,10 @@ Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
     result.cv.unaligned = row.at("unaligned").boolean();
   auto &kind = row.at("kind").str();
   if (kind == "auto" || kind == "decltype(auto)") {
-    require(allow_placeholder && row.get("members").null());
+    require(allow_placeholder && row.get("members").null() &&
+            row.get("index").null() && row.get("name").null() &&
+            row.get("arguments").null() && row.get("type").null() &&
+            row.get("expression").null() && row.get("pack_index").null());
     result.placeholder =
         kind == "auto" ? DeducedType::Auto : DeducedType::DecltypeAuto;
   } else if (kind == "self") {
@@ -2117,6 +2143,27 @@ Pattern PatternReader::pattern(const Json &row, const Parameters &visible,
     }
   }
   return result;
+}
+
+Pattern PatternReader::return_type(const Json &row, const Parameters &visible,
+                                   const Loc &loc, bool allow_self,
+                                   bool conversion) const {
+  if (!row.get("deduced_result").null()) {
+    require(row.get("result").null() && !conversion);
+    auto &kind = row.at("deduced_result").str();
+    require(kind == "auto" || kind == "decltype(auto)");
+    Pattern type{loc};
+    type.placeholder =
+        kind == "auto" ? DeducedType::Auto : DeducedType::DecltypeAuto;
+    return type;
+  }
+  auto type = pattern(row.at("result"), visible, 0, allow_self, !conversion);
+  // A structured placeholder carries a declarator. Keep one canonical
+  // spelling of bare auto and decltype(auto) in existing images.
+  if (type.deduced())
+    require(type.placeholder == DeducedType::Auto && !type.plain_auto() &&
+            (type.layers.empty() || type.layers.back().kind != K::Array));
+  return type;
 }
 
 Pattern PatternReader::constant_type(const Json &row, const Parameters &visible,
@@ -2877,12 +2924,7 @@ Json ModuleDeclarations::json() const {
               mrow["return_expr"] = m.return_expr->json();
             if (!m.deletion_message.empty())
               mrow["deletion_message"] = m.deletion_message;
-            if (m.deduced_result != DeducedType::None)
-              mrow["deduced_result"] =
-                  m.deduced_result == DeducedType::DecltypeAuto
-                      ? "decltype(auto)"
-                      : "auto";
-            else
+            if (!describe_deduced_result(mrow, m.result))
               mrow["result"] = describe(m.result);
             if (m.ref_qualifier != K::Void)
               mrow["ref"] = m.ref_qualifier == K::RRef ? "rvalue" : "lvalue";
@@ -2916,12 +2958,7 @@ Json ModuleDeclarations::json() const {
                        {"constexpr", mt.is_constexpr},
                        {"consteval", mt.is_consteval},
                        {"noexcept", mt.is_noexcept}};
-            if (mt.deduced_result != DeducedType::None)
-              mtrow["deduced_result"] =
-                  mt.deduced_result == DeducedType::DecltypeAuto
-                      ? "decltype(auto)"
-                      : "auto";
-            else
+            if (!describe_deduced_result(mtrow, mt.result))
               mtrow["result"] = describe(mt.result);
             if (mt.ref_qualifier != K::Void)
               mtrow["ref"] = mt.ref_qualifier == K::RRef ? "rvalue" : "lvalue";
@@ -2976,11 +3013,7 @@ Json ModuleDeclarations::json() const {
         frow["return_expr"] = ft.return_expr->json();
       if (!ft.deletion_message.empty())
         frow["deletion_message"] = ft.deletion_message;
-      if (ft.deduced_result != DeducedType::None)
-        frow["deduced_result"] = ft.deduced_result == DeducedType::DecltypeAuto
-                                     ? "decltype(auto)"
-                                     : "auto";
-      else
+      if (!describe_deduced_result(frow, ft.result))
         frow["result"] = describe(ft.result);
       if (ft.trailing_constraint)
         frow["trailing_constraint"] = ft.trailing_constraint->json();
@@ -4165,19 +4198,9 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             }
             require(!(is_static && is_const) &&
                     !(is_constexpr && is_consteval));
-            DeducedType deduced_result = DeducedType::None;
-            Pattern mresult;
-            if (!mrow.get("deduced_result").null()) {
-              require(mrow.get("result").null() && !is_conversion);
-              auto &dk = mrow.at("deduced_result").str();
-              require(dk == "auto" || dk == "decltype(auto)");
-              deduced_result = dk == "decltype(auto)"
-                                   ? DeducedType::DecltypeAuto
-                                   : DeducedType::Auto;
-            } else {
-              mresult = declaration.pattern(mrow.at("result"), entry.parameters,
-                                            0, !is_conversion);
-            }
+            auto mresult =
+                declaration.return_type(mrow, entry.parameters, site(mrow),
+                                        !is_conversion, is_conversion);
             ClassTemplate::TemplateMethod tm{mname,
                                              site(mrow),
                                              std::move(mresult),
@@ -4194,7 +4217,6 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                              is_deleted,
                                              std::move(del_msg),
                                              ref_qualifier,
-                                             deduced_result,
                                              std::move(explicit_expr),
                                              {},
                                              std::move(constraint_expr)};
@@ -4257,17 +4279,8 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
             mt.template_params.assign(combined_params.begin() +
                                           entry.parameters.size(),
                                       combined_params.end());
-            if (!mtrow.get("deduced_result").null()) {
-              require(mtrow.get("result").null());
-              auto &dk = mtrow.at("deduced_result").str();
-              require(dk == "auto" || dk == "decltype(auto)");
-              mt.deduced_result = dk == "decltype(auto)"
-                                      ? DeducedType::DecltypeAuto
-                                      : DeducedType::Auto;
-            } else {
-              mt.result = declaration.pattern(mtrow.at("result"),
-                                              combined_params, 0, true);
-            }
+            mt.result = declaration.return_type(mtrow, combined_params,
+                                                site(mtrow), true);
             if (!mtrow.get("constraint_expr").null())
               mt.constraint_expr = reader.value(mtrow.at("constraint_expr"),
                                                 combined_params, static_data);
@@ -4336,15 +4349,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       }
       require(!(is_constexpr && is_consteval));
       FunctionTemplate ft;
-      if (!frow.get("deduced_result").null()) {
-        require(frow.get("result").null());
-        auto &dk = frow.at("deduced_result").str();
-        require(dk == "auto" || dk == "decltype(auto)");
-        ft.deduced_result = dk == "decltype(auto)" ? DeducedType::DecltypeAuto
-                                                   : DeducedType::Auto;
-      } else {
-        ft.result = reader.pattern(frow.at("result"), entry.parameters);
-      }
+      ft.result = reader.return_type(frow, entry.parameters, entry.declaration);
       auto cur_method_pack = reader.parameters(
           frow, entry.parameters, ft.params, ParameterForm::FreeTemplate);
       if (entry.forward || is_deleted) {

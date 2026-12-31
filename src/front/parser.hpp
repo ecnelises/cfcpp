@@ -532,6 +532,8 @@ class Parser {
   void item(bool direct_linkage = false);
   std::optional<string> namespace_target(const string &name,
                                          const Loc &use = {}) const;
+  Ty bind_member_qualifier(Record *object, string &name, const Loc &loc,
+                           bool as_template = false) const;
   Ty resolve_qualifier(string &name, const Loc &loc) const;
   void namespace_decl(bool inlined);
   void using_decl();

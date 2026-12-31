@@ -7,6 +7,19 @@ struct ModuleScope;
 struct ModuleUnit;
 class Parser;
 
+// The original semantic image spells unqualified placeholders as a
+// string. Decorated placeholders need the same declarator as other types.
+template <class Pattern>
+bool describe_deduced_result(Json &row, const Pattern &type) {
+  if (type.plain_auto())
+    row["deduced_result"] = "auto";
+  else if (type.placeholder == DeducedType::DecltypeAuto)
+    row["deduced_result"] = "decltype(auto)";
+  else
+    return false;
+  return true;
+}
+
 // Owned declarations at a module boundary. Names are relative to the
 // owning module. Types contain neither source tokens nor addresses in the
 // producing Context. An importer interns them in its own TypeSystem.
@@ -484,7 +497,6 @@ struct ModuleDeclarations {
       bool is_deleted = false;
       string deletion_message;
       K ref_qualifier = K::Void;
-      DeducedType deduced_result = DeducedType::None;
       ValuePattern explicit_expr;
       ValuePattern noexcept_expr;
       ValuePattern constraint_expr;
@@ -494,7 +506,6 @@ struct ModuleDeclarations {
       Loc location;
       vector<TemplateParameter> template_params;
       Pattern result;
-      DeducedType deduced_result = DeducedType::None;
       vector<TemplateMethodParam> params;
       ValuePattern return_expr;
       ValuePattern constraint_expr;
@@ -545,7 +556,6 @@ struct ModuleDeclarations {
   };
   struct FunctionTemplate {
     Pattern result;
-    DeducedType deduced_result = DeducedType::None;
     vector<ClassTemplate::TemplateMethodParam> params;
     ValuePattern return_expr;
     ValuePattern trailing_constraint;

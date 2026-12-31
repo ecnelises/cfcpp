@@ -5197,6 +5197,104 @@ int main() { return run(N::X{}); }
                     self.check_semantic_program("semantic_construct_" + part,
                                                 "semantic-construct-" + part)
 
+        def test_semantic_qualified_object_paths(self):
+            for part in ("virtual", "enum", "requirement", "bases", "dependent",
+                         "member-template", "this", "pointer", "surrogate"):
+                with self.subTest(part=part):
+                    self.check_semantic_program("semantic_path_" + part.replace("-", "_"),
+                                                "semantic-path-" + part)
+
+        def test_semantic_result_declarators(self):
+            for part in ("reference", "qualified", "forward", "pointer", "slot",
+                         "member", "method-template", "trailing", "array", "collapse",
+                         "lambda-ref", "lambda-const", "lambda-pointer", "lambda-generic",
+                         "lambda-local"):
+                with self.subTest(part=part):
+                    self.check_semantic_program("semantic_result_" + part.replace("-", "_"),
+                                                "semantic-result-" + part)
+
+        def test_semantic_qualified_member_images(self):
+            flags = ("--target=vm", "-std=c++20")
+            for part, field, path in (("enum", "name", ["Base", "Kind", "active"]),
+                                      ("virtual", "callee", ["Base", "read"])):
+                stem = "semantic_path_" + part
+                self.fixture(stem + ".cppm")
+                self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                            stem + ".cppm", "-o", "api.cfmi")
+                (self.path / (stem + ".cppm")).unlink()
+                self.write("use.cpp", "import " + stem + ";")
+                saved = json.loads((self.path / "api.cfmi").read_text())
+                unit, = saved["units"]
+                self.assertNotIn("tokens", unit)
+                template, = unit["declarations"]["templates"]
+                expr = template["function"]["return_expr"]
+                self.assertEqual(expr[field], path)
+                for bad in ([], ["read"], ["", "read"], ["::Base", "x"],
+                            ["T", "X::Y"], ["Base", "while"], ["T"] * 33,
+                            ["T", 1], "::".join(path)):
+                    with self.subTest(part=part, bad=bad):
+                        expr[field] = bad
+                        self.write("bad.cfmi", json.dumps(saved))
+                        self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                        "--module-file=bad.cfmi", "use.cpp")
+
+        def test_semantic_result_images(self):
+            flags = ("--target=vm", "-std=c++20")
+            name = "semantic_result_slot"
+            self.fixture(name + ".cppm")
+            self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                        name + ".cppm", "-o", "api.cfmi")
+            (self.path / (name + ".cppm")).unlink()
+            self.write("use.cpp", "import " + name + ";")
+            saved = json.loads((self.path / "api.cfmi").read_text())
+            unit, = saved["units"]
+            self.assertNotIn("tokens", unit)
+            template, = unit["declarations"]["templates"]
+            fn = template["function"]
+            self.assertNotIn("deduced_result", fn)
+            self.assertEqual(fn["result"]["kind"], "auto")
+            self.assertEqual([x["kind"] for x in fn["result"]["layers"]],
+                             ["pointer", "lvalue-reference"])
+            for change in (
+                lambda f: f.update(deduced_result="auto"),
+                lambda f: f["result"].update(kind="decltype(auto)"),
+                lambda f: f["result"].update(index=0),
+                lambda f: f["result"].update(members=["X"]),
+                lambda f: f["result"]["layers"].reverse(),
+                lambda f: f["result"]["layers"][-1].update(const=True),
+                lambda f: f["result"]["layers"][-1].update(kind="array"),
+            ):
+                with self.subTest(line=change.__code__.co_firstlineno):
+                    image = copy.deepcopy(saved)
+                    row, = image["units"][0]["declarations"]["templates"]
+                    change(row["function"])
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "-fsyntax-only",
+                                    "--module-file=bad.cfmi", "use.cpp")
+
+        def test_semantic_result_diagnostics(self):
+            flags = ("--target=vm", "-std=c++20")
+            self.write("api.cppm", """export module api;
+export template<class T> auto &ref(T &x) { return x + 1; }
+export template<class T> auto *ptr(T x) { return x; }
+export template<class T> const auto &view(T &x) { return x; }
+export template<class T> auto &slot(T &x) { return x.Base::value; }
+""")
+            self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                        "api.cppm", "-o", "api.cfmi")
+            (self.path / "api.cppm").unlink()
+            for expr, code in (("ref(n)", "E.type.reference"),
+                               ("*ptr(n)", "E.deduction.pattern"),
+                               ("view(n) += 2", "E.type.modify"),
+                               ("slot(obj)", "E.member.access")):
+                with self.subTest(expr=expr):
+                    self.write("use.cpp", "import api;\n"
+                               "class Base { int value; };\n"
+                               "struct D : Base {};\n"
+                               "int main() { int n = 42; D obj; return " + expr + "; }")
+                    self.diagnostic(code, *flags, "-fsyntax-only",
+                                    "--module-file=api.cfmi", "use.cpp")
+
         def test_semantic_call_lists(self):
             for part in ("callback", "clauses", "pack", "constructor", "requirement"):
                 with self.subTest(part=part):

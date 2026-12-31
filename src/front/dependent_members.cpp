@@ -423,7 +423,6 @@ void Parser::instantiate_methods(const Template &def,
     auto fp = std::make_shared<DependentFunction>();
     fp->loc = mt.loc;
     fp->result = mt.result;
-    fp->deduced_result = mt.deduced_result;
     fp->params = mt.params;
     fp->return_expr = mt.return_expr;
     fp->is_static = mt.is_static;
@@ -478,23 +477,17 @@ void Parser::instantiate_methods(const Template &def,
       ctx.delayed.emplace(entry, members.defer(td.body, template_depth));
   }
   for (auto &tm : pattern.methods) {
-    Ty res = nullptr;
-    if (tm.deduced_result != DeducedType::None) {
-      res = tm.deduced_result == DeducedType::DecltypeAuto ? ty.decltype_auto
-                                                           : ty[K::Auto];
-    } else {
-      res = require_input(
-          tm.result.substitute(ctx, def, scopes.back(), record.type, this));
-      if (!res || res->is_volatile || res->array() || res->k == K::Fn ||
-          (tm.is_conversion && res->k == K::Void))
-        diagnostic(tm.loc, "invalid return type in template member function");
-    }
+    auto res = require_input(
+        tm.result.substitute(ctx, def, scopes.back(), record.type, this));
+    if (!res || res->is_volatile || res->array() || res->k == K::Fn ||
+        (tm.is_conversion && res->k == K::Void))
+      diagnostic(tm.loc, "invalid return type in template member function");
     auto f = member(tm);
     f.name = tm.is_conversion ? record.name + "::operator " + res->name
                               : record.name + "::" + tm.name;
     f.explicit_ctor = tm.is_conversion && explicit_specifier(tm);
     f.result = res;
-    if (tm.deduced_result != DeducedType::None)
+    if (tm.result.deduced())
       f.return_pattern = res;
     f.is_static = tm.is_static;
     f.is_const = tm.is_const;

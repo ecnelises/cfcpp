@@ -406,9 +406,7 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
       entry.declaration = fp.loc;
       entry.forward = def->forward;
       FunctionTemplate ft;
-      ft.deduced_result = fp.deduced_result;
-      if (fp.deduced_result == DeducedType::None)
-        ft.result = Pattern::capture(ctx, scope, fp.result);
+      ft.result = Pattern::capture(ctx, scope, fp.result);
       ft.params = capture_parameters(fp.params);
       ft.return_expr = fp.return_expr;
       ft.trailing_constraint = fp.trailing_constraint;
@@ -524,9 +522,7 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
           ClassTemplate::TemplateMethod entry_m{
               m.name,
               m.loc,
-              m.deduced_result == DeducedType::None
-                  ? Pattern::capture(ctx, scope, m.result)
-                  : Pattern{},
+              Pattern::capture(ctx, scope, m.result),
               {},
               m.return_expr,
               m.access,
@@ -540,7 +536,6 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
               m.is_deleted,
               m.deletion_message,
               m.ref_qualifier,
-              m.deduced_result,
               m.explicit_expr,
               m.noexcept_expr,
               m.constraint_expr};
@@ -553,9 +548,7 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
           entry_mt.location = mt.loc;
           entry_mt.template_params = TemplateParameter::capture_all(
               ctx, scope, mt.template_params, mt.loc, true);
-          entry_mt.deduced_result = mt.deduced_result;
-          if (mt.deduced_result == DeducedType::None)
-            entry_mt.result = Pattern::capture(ctx, scope, mt.result);
+          entry_mt.result = Pattern::capture(ctx, scope, mt.result);
           entry_mt.params = capture_parameters(mt.params);
           entry_mt.return_expr = mt.return_expr;
           entry_mt.constraint_expr = mt.constraint_expr;
@@ -1056,9 +1049,7 @@ void ModuleDeclarations::restore_templates(Context &ctx, ModuleScope &scope,
           DependentClass::Method dm{
               m.name,
               m.location,
-              m.deduced_result == DeducedType::None
-                  ? m.result.intern(ctx, scope)
-                  : DependentType{},
+              m.result.intern(ctx, scope),
               {},
               rebind_expression(m.return_expr, ctx, scope),
               m.access,
@@ -1072,7 +1063,6 @@ void ModuleDeclarations::restore_templates(Context &ctx, ModuleScope &scope,
               m.is_deleted,
               m.deletion_message,
               m.ref_qualifier,
-              m.deduced_result,
               rebind_expression(m.explicit_expr, ctx, scope),
               rebind_expression(m.noexcept_expr, ctx, scope),
               rebind_expression(m.constraint_expr, ctx, scope)};
@@ -1093,9 +1083,7 @@ void ModuleDeclarations::restore_templates(Context &ctx, ModuleScope &scope,
           dmt.loc = mt.location;
           dmt.template_params = TemplateParameter::intern_all(
               ctx, scope, mt.template_params, mt.location, true);
-          dmt.deduced_result = mt.deduced_result;
-          if (mt.deduced_result == DeducedType::None)
-            dmt.result = mt.result.intern(ctx, scope);
+          dmt.result = mt.result.intern(ctx, scope);
           dmt.params = restore_parameters(mt.params);
           dmt.return_expr = rebind_expression(mt.return_expr, ctx, scope);
           dmt.constraint_expr =
@@ -1152,9 +1140,7 @@ void ModuleDeclarations::restore_templates(Context &ctx, ModuleScope &scope,
         invalid(entry.location, "invalid function template");
       auto fp = std::make_shared<DependentFunction>();
       fp->loc = entry.declaration;
-      fp->deduced_result = ft.deduced_result;
-      if (ft.deduced_result == DeducedType::None)
-        fp->result = ft.result.intern(ctx, scope);
+      fp->result = ft.result.intern(ctx, scope);
       fp->params = restore_parameters(ft.params);
       fp->return_expr = rebind_expression(ft.return_expr, ctx, scope);
       fp->trailing_constraint =

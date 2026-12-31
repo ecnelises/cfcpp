@@ -159,18 +159,27 @@ ValuePattern DependentValue::parse_lambda(Context &ctx, const Template &def,
       return {};
   }
   if (take("->")) {
-    if (take("decltype")) {
-      if (!take("(") || !take("auto") || !take(")"))
+    auto brace = std::ranges::find(input, "{", &Token::text);
+    View tokens(input.begin(), brace);
+    if (std::ranges::find(tokens, "auto", &Token::text) != tokens.end()) {
+      auto result =
+          DependentType::parse(ctx, inner, tokens, 0, {}, nullptr, true);
+      if (!result || !result->deduced() ||
+          std::ranges::any_of(result->layers, [](auto &layer) {
+            return layer.kind == K::Array;
+          }))
         return {};
-      spec->deduced_result = DeducedType::DecltypeAuto;
-    } else if (!take("auto")) {
-      auto brace = std::ranges::find(input, "{", &Token::text);
-      spec->result = LocalType::parse(inner, View(input.begin(), brace));
+      spec->deduced_result = result->placeholder;
+      if (result->placeholder == DeducedType::Auto && !result->plain_auto())
+        node->type_query =
+            bind_type(ctx, {}, std::move(*result), false, nullptr);
+    } else {
+      spec->result = LocalType::parse(inner, tokens);
       if (!spec->result)
         return {};
       spec->deduced_result = DeducedType::None;
-      input = input.subspan(size_t(brace - input.begin()));
     }
+    input = input.subspan(tokens.size());
   }
   if (!take("{"))
     return {};
@@ -325,9 +334,14 @@ Expr DependentValue::instantiate_lambda(const ValueSubstitution &env) const {
     method.is_const = !lambda->is_mutable && !lambda->is_static;
     method.is_noexcept = lambda->is_noexcept;
     method.noexcept_expr = right;
-    method.deduced_result = lambda->deduced_result;
-    if (lambda->result)
+    if (type_query)
+      method.result = pattern_type(type_query);
+    else if (lambda->result)
       method.result = lambda->result->pattern(ctx, loc);
+    else {
+      method.result.loc = loc;
+      method.result.placeholder = lambda->deduced_result;
+    }
     for (auto &p : lambda->parameters)
       method.params.push_back({p.name, p.loc, p.type.pattern(ctx, p.loc)});
     method.return_expr = left;

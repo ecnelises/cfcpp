@@ -263,7 +263,6 @@ struct DependentClass {
     bool is_deleted = false;
     string deletion_message;
     K ref_qualifier = K::Void;
-    DeducedType deduced_result = DeducedType::None;
     ValuePattern explicit_expr;
     ValuePattern noexcept_expr;
     ValuePattern constraint_expr;
@@ -273,7 +272,6 @@ struct DependentClass {
     Loc loc;
     vector<TemplateParam> template_params;
     DependentType result;
-    DeducedType deduced_result = DeducedType::None;
     vector<DependentParameter> params;
     ValuePattern return_expr;
     ValuePattern constraint_expr;
@@ -340,7 +338,6 @@ struct DependentFunction {
   // inner heads. Keep their combined definition alive for deferred uses.
   std::shared_ptr<const Template> member_context;
   DependentType result;
-  DeducedType deduced_result = DeducedType::None;
   vector<DependentParameter> params;
   ValuePattern return_expr;
   ValuePattern trailing_constraint;

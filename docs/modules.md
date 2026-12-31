@@ -1110,8 +1110,26 @@ keep their provider binding. The importer substitutes each argument
 and uses ordinary member lookup, overload resolution, access checks
 and receiver evaluation. Failure to form a member template-id in a
 [dependent requirement](../tests/conformance/cases/modules/semantic-memberid-requirement.cpp)
-makes the requirement false. Qualified base calls, member variable
-template-ids and arbitrary conversion-function-ids can still require replay.
+makes the requirement false. Member variable template-ids and arbitrary
+conversion-function-ids can still require replay.
+
+After `.` or `->`, the image represents a qualified name by an array
+of 2 to 32 identifiers in `name` or `callee`. A single identifier
+keeps its string spelling. On substitution, lookup starts in the
+receiver's class and checks access to each qualifier before looking
+up the final member. A [qualified base call](../tests/conformance/cases/modules/semantic-path-virtual.cpp)
+bypasses a virtual override. A [member template](../tests/conformance/cases/modules/semantic-path-member-template.cpp)
+can have explicit arguments on the final component. The component
+array cannot encode template arguments on intermediate qualifiers.
+
+For template functions, methods and lambdas, a plain `auto` or
+`decltype(auto)` return keeps the `deduced_result` shorthand. A
+placeholder with qualifiers or declarator layers uses the structured
+`result` pattern instead. The importer applies deduction to the
+returned expression, including [pointer reference binding](../tests/conformance/cases/modules/semantic-result-slot.cpp)
+and [reference collapsing in a generic lambda](../tests/conformance/cases/modules/semantic-result-lambda-generic.cpp).
+The loader rejects conflicting forms, malformed layers and a qualified
+`decltype(auto)`.
 
 In an explicit argument list each `pack-expansion` wraps one `pattern`.
 When loading the image, the reader reconstructs the pack references

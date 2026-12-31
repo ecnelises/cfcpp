@@ -4415,20 +4415,15 @@ void Parser::instantiate_semantic_function(const Template &def) {
   const Template &sdef = fp.member_context ? *fp.member_context : def;
   const Scope &sscope = scopes.back();
   Ty self_ty = def.owner ? def.owner->type : nullptr;
-  Ty res = nullptr;
-  if (fp.deduced_result != DeducedType::None) {
-    res = fp.deduced_result == DeducedType::DecltypeAuto ? ty.decltype_auto
-                                                         : ty[K::Auto];
-  } else {
-    res = require_input(fp.result.substitute(ctx, sdef, sscope, self_ty, this));
-    if (!res || res->is_volatile || res->array() || res->k == K::Fn)
-      diagnostic(fp.loc, "invalid return type in semantic function template");
-  }
+  auto res =
+      require_input(fp.result.substitute(ctx, sdef, sscope, self_ty, this));
+  if (!res || res->is_volatile || res->array() || res->k == K::Fn)
+    diagnostic(fp.loc, "invalid return type in semantic function template");
   Function f;
   f.name = def.name;
   f.loc = fp.loc;
   f.result = res;
-  if (fp.deduced_result != DeducedType::None)
+  if (fp.result.deduced())
     f.return_pattern = res;
   if (def.owner) {
     f.owner = def.owner;

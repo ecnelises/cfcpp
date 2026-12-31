@@ -590,6 +590,20 @@ size_t Parser::following_scope(size_t first) const {
   }
   return 0;
 }
+// [basic.lookup.qual] The initial qualifier after . or -> is looked
+// up in the object's class before the enclosing scopes. An injected
+// class name found here can bind a base declared after the template.
+// Keep the bound type so definition-time lookup cannot hide it again.
+Ty Parser::bind_member_qualifier(Record *object, string &name, const Loc &loc,
+                                 bool as_template) const {
+  auto found =
+      member_owner(object, name, loc, as_template, false, LookupKind::TypeOnly);
+  if (!found)
+    return nullptr;
+  name = "::" + member_path(ctx, found, name, as_template);
+  require_type_access(name, loc);
+  return name == "::" + found->name ? found->type : nullptr;
+}
 // [basic.lookup.qual] Resolve each nested-name-specifier before looking
 // up its next component. A using-directive may have introduced the first
 // namespace under a shorter spelling than its canonical path.
@@ -840,25 +854,15 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
     auto part = identifier();
     if (member && member->template_keyword && is("::"))
       diagnostic(part.loc, "expected a template-id before '::'", "E.template");
-    // [basic.lookup.qual] The first qualifier after . or -> is looked
-    // up in the object's class. Only a failed search falls back to the
-    // surrounding scopes. Leave the terminal member for member().
-    Record *found = nullptr;
+    Ty type = nullptr;
     if (object && name.empty() &&
-        (is("::") || (is("<") && followed_by_scope())))
-      found = member_owner(object, part.text, part.loc, is("<"), false,
-                           LookupKind::TypeOnly);
-    if (found) {
-      name = "::" + member_path(ctx, found, part.text, is("<"));
-      require_type_access(name, part.loc);
+        (is("::") || (is("<") && followed_by_scope()))) {
+      name = part.text;
+      type = bind_member_qualifier(object, name, part.loc, is("<"));
     } else
       name += part.text;
     if (is("...") && is("[", 1) && pack(name))
       name = pack_index(name, part.loc);
-    // An injected-class-name found in the object is already bound.
-    // Looking up its spelling again could hide a substituted base whose
-    // declaration follows the definition of the template.
-    Ty type = found && name == "::" + found->name ? found->type : nullptr;
     bool scope_id = is("<") && followed_by_scope();
     if (scope_id) {
       // A nested-name-specifier does not have the type-only exemption
