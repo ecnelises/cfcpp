@@ -799,7 +799,7 @@ Ty Parser::enumeration(SpecifierUse use) {
   // types only participate in an elaborated type reference.
   Ty t = nullptr;
   if (!qualified && (body || opaque) && !(ctx.modules && !fn && !owner)) {
-    auto &names = local ? scopes.back().names : ctx.names;
+    auto &names = local ? scopes.back().names.view() : ctx.names;
     if (auto it = names.find(local ? id : full); it != names.end())
       t = it->second;
   } else

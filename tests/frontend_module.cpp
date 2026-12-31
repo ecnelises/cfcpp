@@ -51,6 +51,28 @@ int main() {
              retained.json().at("file").str() == "logical.hpp",
          "diagnostics must own their paths and compare them by value");
 
+  // The captured environment must remain independent of later bindings.
+  front::Template definition;
+  auto &scope = definition.environment.emplace_back();
+  expect(scope.names.find("T") == scope.names.end() &&
+             !scope.has_value("value") && scope.packs.empty(),
+         "a new environment should have no local bindings");
+  auto &pack = scope.packs["Ts"];
+  pack.names.push_back("T0");
+  scope.namespace_alias["lib"] = "original";
+  auto saved = definition.environment;
+  pack.names.push_back("T1");
+  scope.namespace_alias["lib"] = "changed";
+  scope.vars["value"] = nullptr;
+  expect(saved[0].packs.at("Ts").names.size() == 1 &&
+             saved[0].namespace_alias.at("lib") == "original" &&
+             !saved[0].has_value("value"),
+         "mutating an old reference must not modify a captured scope");
+  scope = saved[0];
+  saved[0].packs["Ts"].names.clear();
+  expect(scope.packs.at("Ts").names.size() == 1 && scope.vars.empty(),
+         "assignment must replace old tables and own each copied binding");
+
   // 2. P1689 dependency scanning through cfcpp.front:pp.
   MemoryProject scan_project(
       {{"api.cppm", "export module api;\nexport int val() { return 42; }\n"},

@@ -3558,11 +3558,10 @@ string Parser::bind(const Template &def, TemplateArguments args,
                                    }))) {
     const auto &outer = def.environment.back();
     auto &scope = scopes.back();
-    scope.names.insert(outer.names.begin(), outer.names.end());
-    scope.vars.insert(outer.vars.begin(), outer.vars.end());
-    scope.packs.insert(outer.packs.begin(), outer.packs.end());
-    scope.template_heads.insert(outer.template_heads.begin(),
-                                outer.template_heads.end());
+    scope.names.inherit(outer.names);
+    scope.vars.inherit(outer.vars);
+    scope.packs.inherit(outer.packs);
+    scope.template_heads.inherit(outer.template_heads);
   }
   auto pack_begin = std::ranges::find(def.params, true, &TemplateParam::pack);
   size_t pack_index = pack_begin - def.params.begin();

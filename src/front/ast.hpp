@@ -632,6 +632,60 @@ struct BlockFunctions {
   Overloads functions;
   std::unordered_map<Function *, Vars> parameters;
 };
+// Most parser scopes never bind a template, a pack or a using-declaration.
+// Keep empty tables allocation-free. Copies are snapshots, including when
+// the caller retains a mutable reference to an earlier binding.
+template <class Table> class ScopeTable {
+  std::unique_ptr<Table> entries;
+
+public:
+  ScopeTable() = default;
+  ScopeTable(ScopeTable &&) noexcept = default;
+  ScopeTable &operator=(ScopeTable &&) noexcept = default;
+  ScopeTable(const ScopeTable &other) {
+    if (!other.empty())
+      entries = std::make_unique<Table>(*other.entries);
+  }
+  ScopeTable &operator=(const ScopeTable &other) {
+    if (this != &other) {
+      if (other.empty())
+        entries.reset();
+      else
+        write() = *other.entries;
+    }
+    return *this;
+  }
+
+  const Table &view() const {
+    if (entries)
+      return *entries;
+    static const Table none;
+    return none;
+  }
+  Table &write() {
+    if (!entries)
+      entries = std::make_unique<Table>();
+    return *entries;
+  }
+  bool empty() const { return !entries || entries->empty(); }
+  bool contains(const string &key) const {
+    return entries && entries->contains(key);
+  }
+  auto find(const string &key) const { return view().find(key); }
+  auto begin() const { return view().begin(); }
+  auto end() const { return view().end(); }
+  auto &at(const string &key) { return write().at(key); }
+  const auto &at(const string &key) const { return view().at(key); }
+  auto &operator[](const string &key) { return write()[key]; }
+
+  void inherit(const ScopeTable &outer) {
+    if (!outer.empty())
+      write().insert(outer.begin(), outer.end());
+  }
+};
+
+template <class T> using ScopeMap = ScopeTable<Map<T>>;
+
 struct Scope {
   // A local class can hide enclosing automatic variables. Retain its
   // position relative to function parameters and intervening blocks.
@@ -640,33 +694,33 @@ struct Scope {
   // from class_scope because a definition may be out of class.
   Record *parameter_owner = nullptr;
   const Template *parameter_head = nullptr;
-  Map<Variable *> vars;
+  ScopeMap<Variable *> vars;
   // A second name-independent declaration makes lookup ambiguous only
   // from that point and only in this scope.
   bool ambiguous_placeholder = false;
   bool substatement = false;
   bool local_arguments = false;
-  Map<Ty> names;
+  ScopeMap<Ty> names;
   // A bound template keeps the argument's identity but uses the
   // parameter's template-head (including its own default arguments).
-  Map<std::shared_ptr<const TemplateParam>> template_heads;
+  ScopeMap<std::shared_ptr<const TemplateParam>> template_heads;
   void bind_type(const TemplateParam &param, const string &id, Ty type);
   // A simple reflection-name can denote an alias declaration, while
   // ordinary lookup continues to use its canonical target.
-  Map<uint64_t> alias_reflections;
+  ScopeMap<uint64_t> alias_reflections;
   // [basic.scope.scope] A typedef-name conflicts with an object or
   // function even if a prior class declaration already introduced that
   // name. The flag records whether elaborated lookup must go through
   // the alias. A using-declaration of a tag introduces no typedef-name.
-  Map<bool> type_aliases;
+  ScopeMap<bool> type_aliases;
   // A block alias can refer to a type parameter even after substitution
   // has replaced its target by a concrete type.
   vector<string> dependent_aliases;
-  std::unordered_set<string> using_names;
+  ScopeTable<std::unordered_set<string>> using_names;
   vector<string> using_ns;
-  Map<string> namespace_alias;
-  Map<vector<string>> using_functions;
-  Map<BlockFunctions> block_functions;
+  ScopeMap<string> namespace_alias;
+  ScopeMap<vector<string>> using_functions;
+  ScopeMap<BlockFunctions> block_functions;
   bool has_function(const string &name) const {
     return block_functions.contains(name) || using_functions.contains(name);
   }
@@ -680,7 +734,7 @@ struct Scope {
     vector<string> names;
     bool type = false;
   };
-  Map<Pack> packs;
+  ScopeMap<Pack> packs;
 };
 // A delayed definition borrows initializers from its class pattern.
 // The element type must be complete where the span is instantiated.

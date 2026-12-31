@@ -622,7 +622,7 @@ Ty Parser::deduce_class(Ty placeholder, Expr init, Loc loc, bool copy) {
         continue;
       for (auto i : used)
         if (!aliases[i].constant)
-          g.scopes.back().names.erase(aliases[i].name);
+          g.scopes.back().names.write().erase(aliases[i].name);
       if (guide.guide || guide.constructor || candidate.source != &def) {
         try {
           key = candidate.result(g, def, loc);

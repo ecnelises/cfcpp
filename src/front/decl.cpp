@@ -218,7 +218,8 @@ void Parser::namespace_decl(bool inlined) {
                  "E.namespace.target");
     need(";");
     auto qualified = fn ? name : qualify(name);
-    auto &aliases = fn ? scopes.back().namespace_alias : ctx.namespace_alias;
+    auto &aliases =
+        fn ? scopes.back().namespace_alias.write() : ctx.namespace_alias;
     auto conflicts = [&](const string &path) {
       auto it = aliases.find(path);
       if (it != aliases.end() && it->second != *target &&
@@ -244,7 +245,7 @@ void Parser::namespace_decl(bool inlined) {
     if (ctx.opt.dialect.year >= 26) {
       auto &store = reflections(ctx);
       if (fn)
-        scopes.back().alias_reflections.try_emplace(
+        scopes.back().alias_reflections.write().try_emplace(
             name, store.local_alias(name, store.space(*target), loc, fn));
       else
         store.locations.try_emplace(qualified, loc);
@@ -328,7 +329,7 @@ void Parser::declare_alias(const string &name, Ty t, Loc loc,
                "E.decl.redefinition");
   alias(name, t, loc);
   if (local)
-    scopes.back().type_aliases.try_emplace(name, new_name);
+    scopes.back().type_aliases.write().try_emplace(name, new_name);
   else if (new_name && (t->object() || t->k == K::Enum))
     ctx.declarations.type_aliases.insert(qualify(name));
   if (!local && !owner && ctx.modules)
@@ -339,7 +340,10 @@ void Parser::declare_alias(const string &name, Ty t, Loc loc,
   auto id = local ? store.local_alias(name, store.type(t), loc, fn)
                   : store.alias(qualify(name), t, loc);
   if (local)
-    id = scopes.back().alias_reflections.try_emplace(name, id).first->second;
+    id = scopes.back()
+             .alias_reflections.write()
+             .try_emplace(name, id)
+             .first->second;
   if (!values.empty())
     store.annotate(id, values);
 }
@@ -349,7 +353,7 @@ void Parser::note_using(const string &id) {
   if (ctx.opt.dialect.year < 26)
     return;
   if (block_scope()) {
-    scopes.back().using_names.insert(id);
+    scopes.back().using_names.write().insert(id);
     return;
   }
   auto path = qualify(id);
@@ -359,7 +363,7 @@ void Parser::note_using(const string &id) {
 }
 void Parser::import_enumerator(Variable *member, const Loc &loc) {
   bool local = block_scope();
-  auto &table = local ? scopes.back().vars : ctx.globals;
+  auto &table = local ? scopes.back().vars.write() : ctx.globals;
   auto id = local ? member->name : qualify(member->name);
   auto [it, inserted] = table.emplace(id, member);
   if (!inserted && it->second != member)
@@ -548,7 +552,7 @@ void Parser::using_decl() {
         alias(id, t, loc);
         if (block_scope()) {
           if (typedef_name)
-            scopes.back().type_aliases.try_emplace(id, true);
+            scopes.back().type_aliases.write().try_emplace(id, true);
         } else if (via_alias)
           ctx.declarations.type_aliases.insert(qualify(id));
         else
@@ -577,7 +581,7 @@ void Parser::using_decl() {
             (scopes.back().has_alias(id) || scopes.back().has_function(id)))
           diagnostic(loc, "conflicting using declaration for '" + id + "'",
                      "E.decl.redefinition");
-        auto &table = fn ? scopes.back().vars : ctx.globals;
+        auto &table = fn ? scopes.back().vars.write() : ctx.globals;
         if (!fn)
           id = qualify(id);
         auto [it, inserted] = table.emplace(id, v);

@@ -107,7 +107,7 @@ uint64_t ReflectionStore::trait(const EvaluationContext &evaluation,
       text += ",";
     string param = "__cf_argument" + to_string(i);
     text += param;
-    p.scopes.back().names.emplace(param, r.type);
+    p.scopes.back().names.write().emplace(param, r.type);
   }
   text += order ? ">.__value" : ">";
   p.tokens = lex(text, loc.file, ctx.opt.dialect);

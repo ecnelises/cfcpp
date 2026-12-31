@@ -1174,7 +1174,7 @@ void Parser::declare(Variable *v, bool injected) {
                  "object conflicts with variable template '" + v->name + "'",
                  "E.template.redecl");
   auto &table =
-      v->storage == Storage::Global ? ctx.globals : scopes.back().vars;
+      v->storage == Storage::Global ? ctx.globals : scopes.back().vars.write();
   auto it = table.find(v->name);
   auto previous = it == table.end() ? nullptr : it->second;
   // [basic.scope.scope] Only the later declaration must be
@@ -1263,7 +1263,7 @@ void Parser::alias(string name, Ty t, Loc loc) {
   // Keep a member alias available through its class after block lookup
   // has left the class scope.
   bool local = block_scope();
-  auto &table = local ? scopes.back().names : ctx.names;
+  auto &table = local ? scopes.back().names.write() : ctx.names;
   if (!local)
     name = qualify(name);
   if (table.contains(name) && table.at(name) != t)

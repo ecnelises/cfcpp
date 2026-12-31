@@ -579,10 +579,10 @@ void Parser::check_template_exposure(Template &def) const {
         // [basic.link] The value is usable by a non-odr-use even after
         // finish_import retires its provider's namespace binding. Keep
         // this binding on the template only, behind its own parameters.
-        constants.vars.emplace(spelling, v);
+        constants.vars.write().emplace(spelling, v);
         // Qualified lookup can replace the written namespace with the
         // provider's canonical prefix before the expression is replayed.
-        constants.vars.emplace("::" + key, v);
+        constants.vars.write().emplace("::" + key, v);
       }
       return true;
     }

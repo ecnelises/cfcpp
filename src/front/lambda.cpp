@@ -436,7 +436,9 @@ Expr Parser::lambda() {
   def.environment = scopes;
   for (auto it = def.environment.rbegin(); it != def.environment.rend(); ++it) {
     auto &scope = *it;
-    std::erase_if(scope.vars, [&](auto &item) {
+    if (scope.vars.empty())
+      continue;
+    std::erase_if(scope.vars.write(), [&](auto &item) {
       auto v = item.second;
       if (closure.field(item.first))
         return true;

@@ -1961,10 +1961,10 @@ void rebind_parameters(Scope &scope, const vector<TemplateParam> &from,
       return;
     auto original = map;
     for (auto &param : from)
-      map.erase(param.name);
+      map.write().erase(param.name);
     for (size_t i = 0; i < from.size(); ++i)
       if (auto it = original.find(from[i].name); it != original.end())
-        map.emplace(to[i].name, it->second);
+        map.write().emplace(to[i].name, it->second);
   };
   rename(scope.names);
   rename(scope.vars);
