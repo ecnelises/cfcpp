@@ -48,6 +48,16 @@ ValuePattern extract_field_expr(const Context &ctx, const ModuleScope &scope,
                                 const Vars *params = nullptr) {
   if (!e || depth >= 64)
     return {};
+  // Reapply array and function decay at the point of initialization.
+  // Unlike an explicit address, decay does not point at an entire array.
+  if (e->kind == N::Address && e->text == "decay" && e->children.size() == 1)
+    return extract_field_expr(ctx, scope, e->arg(), self, r, earlier, depth + 1,
+                              params);
+  if (e->kind == N::Cast && !depth && e->children.size() == 1 &&
+      (e->text == "base" || e->text == "reference" ||
+       (e->type && e->type->ptr() && e->text == "implicit")))
+    return extract_field_expr(ctx, scope, e->arg(), self, r, earlier, depth + 1,
+                              params);
   if (e->kind == N::Cast && e->children.size() == 1 && e->type &&
       e->type->scalar() && !e->type->ptr() && !e->type->member() &&
       e->type->k != K::Null && e->arg()->type && e->arg()->type->scalar() &&
@@ -101,6 +111,17 @@ ValuePattern extract_field_expr(const Context &ctx, const ModuleScope &scope,
     node->elements = std::move(elems);
     return node;
   }
+  if (e->kind == N::String && e->type && e->type->array()) {
+    auto it = std::ranges::find(ctx.strings, e->text, &ir::Data::name);
+    if (it == ctx.strings.end() ||
+        it->bytes.size() > ModuleDeclarations::Object::max_bytes)
+      return {};
+    auto node = std::make_shared<DependentValue>();
+    node->loc = e->loc;
+    node->literal_kind = e->type->elem->k;
+    node->string_bytes = std::make_shared<const string>(it->bytes);
+    return node;
+  }
   if (e->kind == N::Literal && e->type && e->type->scalar()) {
     auto node = std::make_shared<DependentValue>();
     node->loc = e->loc;
@@ -131,16 +152,33 @@ ValuePattern extract_field_expr(const Context &ctx, const ModuleScope &scope,
   auto prefix = scope.prefix + "::";
   if (e->kind == N::Name && e->var && e->var->storage == Storage::Global &&
       !e->var->owner && !e->var->is_static && !e->var->type->ref() &&
-      e->var->type->scalar() && e->var->name.starts_with(prefix) &&
+      e->var->name.starts_with(prefix) &&
       ctx.declarations.objects.contains(e->var->name)) {
     auto node = std::make_shared<DependentValue>();
     node->loc = e->loc;
     node->object_name = e->var->name.substr(prefix.size());
     return node;
   }
+  if (e->kind == N::Function && e->fn && !e->fn->owner && !e->fn->local &&
+      !e->fn->is_deleted && !e->fn->function_template && e->children.empty() &&
+      e->fn->name.starts_with(prefix)) {
+    auto set = ModuleVisibility::local_functions(ctx, e->fn->name);
+    auto pos = std::ranges::find(set, e->fn);
+    if (pos == set.end())
+      return {};
+    auto node = std::make_shared<DependentValue>();
+    node->op = "function-id";
+    node->loc = e->loc;
+    node->callee_name = e->fn->name.substr(prefix.size());
+    node->callee_index = 1 + size_t(pos - set.begin());
+    return node;
+  }
   if (e->kind == N::Call && e->fn && !e->fn->owner && !e->fn->local &&
       !e->fn->variadic && !e->fn->is_deleted && e->fn->result &&
-      e->fn->result->scalar() && e->fn->name.starts_with(prefix) &&
+      (e->fn->result->scalar() || e->fn->result->ref() ||
+       (e->fn->result->object() && !e->fn->result->record->is_union &&
+        e->fn->result->record->aggregate())) &&
+      e->fn->name.starts_with(prefix) &&
       e->children.size() == e->fn->params.size() && e->children.size() <= 16) {
     auto node = std::make_shared<DependentValue>();
     node->loc = e->loc;
@@ -782,7 +820,7 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
             unsupported(mv->loc, "a non-constant member initializer");
           if (mv->type->scalar() || mv->is_bit_field()) {
             auto c = try_constant(ctx, mv->init);
-            if (!c || mv->type->size() > 8)
+            if (!c || !c->address.empty() || mv->type->size() > 8)
               unsupported(mv->loc, "a non-constant member initializer");
             auto bytes = encode_bits(c->bits, mv->type->size());
             if (!mv->is_bit_field() && !Object::valid_value(mv->type, bytes))
@@ -851,7 +889,7 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
         field.expression = std::move(expr);
       } else if (v->type->scalar() || v->is_bit_field()) {
         auto c = try_constant(ctx, v->init);
-        if (!c || v->type->size() > 8) {
+        if (!c || !c->address.empty() || v->type->size() > 8) {
           auto expr = r.is_union
                           ? ValuePattern{}
                           : extract_field_expr(ctx, scope, v->init,
@@ -2088,14 +2126,29 @@ void ModuleDeclarations::restore_friends(
 bool ModuleDeclarations::capture_default(Context &ctx, const ModuleScope &scope,
                                          const Variable &v, string &bytes,
                                          ValuePattern &expr_out) {
-  if (!v.init || v.pending_default || v.type->ref() || v.type->is_volatile ||
+  if (!v.init || v.pending_default || v.type->is_volatile ||
       v.type->incomplete())
     return false;
   const Record empty_record{"", {}};
   const FileSet empty_fields;
+  if (v.type->ref()) {
+    Expr source = v.init;
+    // A default argument materializes a fresh temporary at each call.
+    if (source->kind == N::Construct && source->text == "temporary" &&
+        source->children.size() == 1)
+      source = source->arg();
+    if (source->kind == N::Init && source->type &&
+        source->type->plain != v.type->elem->plain)
+      return false;
+    expr_out = extract_field_expr(ctx, scope, source, nullptr, empty_record,
+                                  empty_fields);
+    return bool(expr_out);
+  }
   if (v.type->scalar()) {
     auto c = try_constant(ctx, v.init);
-    if (c && v.type->size() <= 8) {
+    // An address constant carries a symbol separately from its bits.
+    // Preserve the expression so the importer binds the same entity.
+    if (c && c->address.empty() && v.type->size() <= 8) {
       auto encoded = encode_bits(c->bits, v.type->size());
       if (Object::valid_value(v.type, encoded)) {
         bytes = std::move(encoded);
@@ -2146,6 +2199,15 @@ Expr ModuleDeclarations::restore_default(Context &ctx, Parser &parser,
                                          const ValuePattern &expr,
                                          const Loc &loc) {
   Record empty_record{scope.prefix + "::", loc};
+  if (expr && expr->is_init && target->ref()) {
+    auto value = reconstruct_field_init(ctx, parser, scope, target->elem, expr,
+                                        nullptr, empty_record, loc);
+    try {
+      return parser.initialize(target, value);
+    } catch (const Error &e) {
+      fail(loc, string(e.what()) + " in module interface", "E.module.image");
+    }
+  }
   if (expr)
     return reconstruct_field_init(ctx, parser, scope, target, expr, nullptr,
                                   empty_record, loc);

@@ -567,6 +567,10 @@ Json DependentValue::json(bool field_initializer) const {
   } else if (!field_name.empty()) {
     result["kind"] = "field";
     result["name"] = field_name;
+  } else if (string_bytes) {
+    result["kind"] = "string-literal";
+    result["type"] = integral_name(literal_kind);
+    result["bytes"] = hex_bytes(*string_bytes);
   } else if (!object_name.empty()) {
     result["kind"] = "object";
     result["name"] = object_name;
@@ -587,6 +591,10 @@ Json DependentValue::json(bool field_initializer) const {
     if (direct_init && !field_initializer)
       result["direct"] = true;
     result["elements"] = std::move(elems);
+  } else if (op == "function-id") {
+    result["kind"] = "function-id";
+    result["name"] = callee_name;
+    result["overload"] = int64_t(callee_index);
   } else if (!callee_name.empty()) {
     Json::Array args;
     for (auto &a : call_args)
@@ -4132,6 +4140,16 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
                        node.loc);
       }
     }
+    if (node.string_bytes) {
+      auto elem = ctx.types.qualify(ctx.types[node.literal_kind], true);
+      auto &bytes = *node.string_bytes;
+      size_t width = elem->size();
+      if (!width || bytes.size() % width ||
+          !bytes.ends_with(string(width, '\0')))
+        return failure("invalid string literal in module interface",
+                       "E.module.image", node.loc);
+      return ctx.string_node(node.loc, elem, bytes);
+    }
     if (!node.object_name.empty()) {
       if (mod_prefix.empty())
         return failure("unresolved module object '" + node.object_name + "'",
@@ -4245,6 +4263,12 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
               return failure("unknown function overload", "E.module.image",
                              node.loc);
             auto *f = set[node.callee_index - 1];
+            if (node.op == "function-id") {
+              if (f->is_deleted || f->owner || f->local || f->function_template)
+                return failure("invalid function binding", "E.module.image",
+                               node.loc);
+              return p.resolved_address(callee, f);
+            }
             p.block_calls[callee].functions.push_back(f);
             p.block_calls[callee].parameters[f] = f->params;
           }

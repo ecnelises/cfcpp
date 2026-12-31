@@ -342,8 +342,11 @@ library requirement with a reproducible example.
 * [x] Share reachable default arguments and definitions across
   [interface partitions](modules.md) and their primary. Compile importers
   from the final semantic image and link separate provider objects.
-* [ ] Extend independent module tests to calls through inherited pointer
-  conversions and to reference and class-valued default arguments.
+* [x] Test calls through inherited pointer conversions and defaults
+  bound to objects, overloaded functions, arrays, strings and aggregate
+  temporaries with separately compiled partitions.
+* [ ] Preserve exported using-declarations naming functions from
+  interface partitions in semantic-only output.
 * [x] Parse record and enum definitions in ordinary aliases and reject
   definitions in alias templates. Keep actual anonymous union objects
   distinct from unnamed types in member aliases.

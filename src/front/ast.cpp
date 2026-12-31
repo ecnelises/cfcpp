@@ -292,13 +292,16 @@ Expr Context::string_node(const Token &t, const Quoted &q) {
     }
   }
   bytes.append(elem->size(), '\0');
-  auto type = types.array(elem, int(bytes.size() / elem->size()), t.loc);
-  auto &name = literals[q.prefix + "\n" + bytes];
+  return string_node(t.loc, elem, bytes);
+}
+Expr Context::string_node(const Loc &loc, Ty elem, const string &bytes) {
+  auto type = types.array(elem, int(bytes.size() / elem->size()), loc);
+  auto &name = literals[elem->name + "\n" + bytes];
   if (name.empty()) {
     name = ".Lcf.str." + to_string(strings.size());
     strings.push_back({name, bytes, elem->align(), true, true});
   }
-  auto n = make(N::String, t.loc, type, {}, name);
+  auto n = make(N::String, loc, type, {}, name);
   n->lvalue = true;
   return n;
 }

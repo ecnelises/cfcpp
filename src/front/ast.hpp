@@ -1184,6 +1184,7 @@ struct Context {
   Record &new_record(const string &name, const Loc &loc);
   Function *introduce_function(Function &&declaration);
   Expr string_node(const Token &t, const Quoted &spelling);
+  Expr string_node(const Loc &loc, Ty elem, const string &bytes);
   bool global_attachment(Ty type) const;
   bool global_attachment(const Template &def) const;
   bool global_attachment(const Function &f) const;

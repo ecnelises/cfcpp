@@ -873,6 +873,45 @@ static_assert(sizeof(A) == 6 && sizeof(B) == 6);""")
                 with self.subTest(part=part):
                     self.check_partition_ir(part)
 
+        def test_partition_argument_bindings(self):
+            for part in ("inherited", "indirect", "over-base", "overload",
+                         "default-ptr", "ptr-after", "default-fn", "fn-ptr-noexcept",
+                         "ptr-qual", "ptr-member", "fn-member", "array-decay",
+                         "array-ref", "ptr-to-field", "hidden-ptr", "ptr-choose",
+                         "prev-null", "ref-mut", "late-ref", "default-ref-func",
+                         "default-bound", "method-ref", "nonzero-base",
+                         "const-ref-temp", "const-agg", "ref-call", "agg-call",
+                         "wide-str", "utf8", "utf16", "utf32", "str-field",
+                         "strref", "str-offset"):
+                with self.subTest(part=part):
+                    self.check_partition_ir(part)
+
+        def test_partition_argument_image(self):
+            def check(part, name, kind, changes):
+                saved = self.check_partition_ir(part)
+                for change in changes:
+                    with self.subTest(part=part, field=change):
+                        data = copy.deepcopy(saved)
+                        functions = data["units"][0]["declarations"]["functions"]
+                        row, = [f for f in functions if f["name"] == name]
+                        value = row["parameters"][0]["default_expression"]
+                        if value["kind"] == "unary":
+                            self.assertEqual(value["operator"], "&")
+                            value = value["left"]
+                        self.assertEqual(value["kind"], kind)
+                        value.update(change)
+                        self.write("invalid.cfmi", json.dumps(data))
+                        self.diagnostic("E.module.image", "--target=vm", "-std=c++23",
+                                        "--module-file=invalid.cfmi", "-fsyntax-only",
+                                        "semantic-part-" + part + ".cpp")
+
+            check("over-ptr", "call", "function-id",
+                  ({"overload": 0}, {"overload": 1}, {"overload": 3},
+                   {"name": "absent"}, {"unqualified": True}))
+            check("str-bytes", "read", "string-literal",
+                  ({"bytes": ""}, {"bytes": "fa5"}, {"bytes": "zx"},
+                   {"bytes": "61002a01"}, {"type": "int"}))
+
         def test_semantic_partition_redeclarations(self):
             saved = self.check_partition_ir("chain")
             first, mid, primary = [u["declarations"] for u in saved["units"]]

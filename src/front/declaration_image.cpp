@@ -1174,7 +1174,8 @@ std::shared_ptr<DependentValue> PatternReader::value(
              node->type_query;
     };
     auto &kind = part.at("kind").str();
-    require(part.get("overload").null() || kind == "call");
+    require(part.get("overload").null() || kind == "call" ||
+            kind == "function-id");
     require(kind == "call" ||
             (part.get("unqualified").null() && part.get("adl_only").null() &&
              part.get("lookup_paths").null()));
@@ -1188,6 +1189,16 @@ std::shared_ptr<DependentValue> PatternReader::value(
     } else if (kind == "null") {
       node->literal_kind = K::Null;
       node->literal = 0;
+    } else if (kind == "string-literal") {
+      auto k = DependentValue::integral_kind(part.at("type").str());
+      require(k && (*k == K::Char || *k == K::WChar || *k == K::Char8 ||
+                    *k == K::Char16 || *k == K::Char32));
+      auto &text = part.at("bytes").str();
+      require(!text.empty() && text.size() % 2 == 0 &&
+              text.size() <= 2 * ModuleDeclarations::Object::max_bytes &&
+              text.find_first_not_of("0123456789abcdef") == string::npos);
+      node->literal_kind = *k;
+      node->string_bytes = std::make_shared<const string>(unhex(text));
     } else if (kind == "float") {
       auto parsed_kind = DependentValue::scalar_kind(part.at("type").str());
       require(parsed_kind.has_value() &&
@@ -1252,6 +1263,14 @@ std::shared_ptr<DependentValue> PatternReader::value(
       auto &oname = part.at("name").str();
       require(!oname.empty());
       node->object_name = oname;
+    } else if (kind == "function-id") {
+      auto index = part.at("overload").integer();
+      auto &name = part.at("name").str();
+      require(index > 0 && !name.empty() &&
+              (visible.empty() || ordinary_params));
+      node->op = "function-id";
+      node->callee_name = name;
+      node->callee_index = size_t(index);
     } else if (kind == "init" || kind == "designated-init") {
       auto &elems = part.at("elements").array();
       bool designated = kind == "designated-init";

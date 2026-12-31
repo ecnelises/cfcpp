@@ -10169,3 +10169,19 @@ support = "partial"
 positive = ["templates/ctor-base-pack-dual", "templates/ctor-base-pack-nested", "templates/ctor-base-pack-braced", "templates/ctor-base-pack-outofline"]
 negative = ["diagnostics/ctor-base-pack-mismatch", "diagnostics/ctor-base-pack-excess", "diagnostics/ctor-base-pack-missing", "diagnostics/ctor-base-pack-nonbase"]
 boundary = ["templates/ctor-base-pack-empty", "templates/ctor-base-pack-trailing", "templates/ctor-base-pack-deferred"]
+
+[partition-default-binding]
+clause = "dcl.fct.default"
+claim = "Restore pointer and reference defaults in independent importers with their original object, function or literal binding, preserving call-time evaluation."
+support = "partial"
+positive = ["modules/semantic-part-default-ptr", "modules/semantic-part-default-fn", "modules/semantic-part-default-ref-func", "modules/semantic-part-ref-mut", "modules/semantic-part-agg-call", "modules/semantic-part-str-bytes", "modules/semantic-part-ptr-after"]
+negative = ["modules/semantic-part-ptr-hidden", "modules/semantic-part-ref-dup"]
+boundary = ["modules/semantic-part-strref", "modules/semantic-part-const-agg", "modules/semantic-part-array-ref", "modules/semantic-part-nonzero-base", "modules/semantic-part-over-ptr", "modules/semantic-part-hidden-ptr", "modules/semantic-part-prev-null", "modules/semantic-part-ptr-choose", "modules/semantic-part-ref-call", "modules/semantic-part-utf16"]
+
+[partition-surrogate-lookup]
+clause = "over.call.object"
+claim = "Find inherited conversion functions and compare surrogate call candidates with member call operators across a partition and a primary interface."
+support = "partial"
+positive = ["modules/semantic-part-inherited", "modules/semantic-part-indirect"]
+negative = ["modules/semantic-part-private-surrogate", "modules/semantic-part-explicit-surrogate", "modules/semantic-part-dual-surrogate"]
+boundary = ["modules/semantic-part-over-base", "modules/semantic-part-overload"]

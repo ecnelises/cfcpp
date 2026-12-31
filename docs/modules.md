@@ -748,6 +748,18 @@ extern object also preserves the identity of the original declaration.
 [Module tests](../tests/modules.py) remove each provider source and
 intermediate image before running the client with separately emitted IR.
 
+Default arguments and member initializers keep a reference to a named
+object or to a selected [function overload](../tests/conformance/cases/modules/semantic-part-over-ptr.cpp).
+An address constant has a symbol and an offset. Saving the offset alone
+would turn `&object` into a null pointer. The importer resolves the
+binding before applying decay, base conversions and reference binding.
+A [temporary aggregate](../tests/conformance/cases/modules/semantic-part-const-agg.cpp)
+is materialized for each call. A string literal carries its character
+type and complete bytes, including embedded zeros and the terminator.
+Loading checks overload indices, type compatibility, character width
+and termination. The module tests also call an inherited conversion to
+a function pointer from an independently compiled client.
+
 A provider with an unsupported declaration or dependency reports
 `E.module.semantic`. Use the replay formats for declarators, bodies,
 initializers and constraints outside the supported pattern grammar,

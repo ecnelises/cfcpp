@@ -428,6 +428,9 @@ struct DependentValue {
   bool functional_cast = false;
   uint64_t literal = 0;
   K literal_kind = K::Int;
+  // The element type and the full sequence of code units (including
+  // the terminator) survive separately from the producer's symbol.
+  std::shared_ptr<const string> string_bytes;
   // A multicharacter literal can have type int and value zero without
   // being an integer literal null pointer constant.
   bool is_character = false;
