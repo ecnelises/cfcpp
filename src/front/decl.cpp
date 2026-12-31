@@ -2888,6 +2888,15 @@ bool runtime_default_initializer(Record *record) {
 // available for the vtable at the final point of instantiation, without
 // precluding an intervening explicit specialization of the member.
 void Parser::schedule_member(Function *f, const Loc &loc) {
+  // Selecting a nested class's deleting destructor can request the
+  // virtual body while enclosing classes are still being defined.
+  // Their later members must be visible in the complete-class context.
+  if (ctx.pending_bodies && f->owner)
+    for (auto outer = f->owner->enclosing; outer; outer = outer->enclosing)
+      if (!outer->complete) {
+        ctx.pending_bodies->push_back(f);
+        return;
+      }
   auto queue = ctx.deferred_instantiations;
   // Constant evaluation can dispatch through a base before the end of
   // the unit. Keep constexpr overriders available to its virtual tables.

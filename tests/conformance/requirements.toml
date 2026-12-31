@@ -9613,3 +9613,43 @@ support = "partial"
 positive = ["language/block-lookup-imported-tag-function", "language/block-lookup-function-imported-tag", "language/block-lookup-imported-tag-object", "language/block-lookup-imported-elaborated", "language/block-lookup-imported-elaborated-enum", "language/block-lookup-imported-enum-object", "language/block-lookup-imported-overload"]
 negative = ["diagnostics/block-lookup-imported-alias-function", "diagnostics/block-lookup-function-imported-alias", "diagnostics/block-lookup-imported-alias-object", "diagnostics/block-lookup-imported-record-function", "diagnostics/block-lookup-imported-record-object", "diagnostics/block-lookup-imported-record-elab", "diagnostics/block-lookup-imported-function-object", "diagnostics/block-lookup-imported-object-function", "diagnostics/block-lookup-imported-same-function", "diagnostics/block-lookup-imported-same-object", "diagnostics/block-lookup-imported-hidden-tag", "diagnostics/block-lookup-imported-hidden-enum"]
 boundary = ["language/block-lookup-imported-typed", "language/block-lookup-imported-inner"]
+
+[qualified-class-friend-lookup]
+clause = "basic.lookup.argdep"
+claim = "Use the namespace of a qualified class definition for hidden friend functions, including members defined through aliases and lookup with a namespace overload."
+support = "partial"
+positive = ["language/enclosing-friend-map", "language/enclosing-friend-map-ordinary", "language/enclosing-friend-using-wrap", "language/enclosing-friend-top", "language/enclosing-friend-function-template", "language/enclosing-friend-deep-op", "language/enclosing-friend-nested-overload", "language/enclosing-friend-parent-using", "language/enclosing-friend-through-using", "language/enclosing-friend-type-alias", "language/enclosing-friend-namespace-alias", "language/enclosing-friend-inline-namespace"]
+negative = ["diagnostics/enclosing-friend-hidden-qualified", "diagnostics/enclosing-friend-hidden-global", "diagnostics/enclosing-friend-deep-qualified", "diagnostics/enclosing-friend-alias-qualified", "diagnostics/enclosing-friend-inline-qualified"]
+boundary = ["language/enclosing-friend-map-inside", "language/enclosing-friend-prior", "language/enclosing-friend-publish", "language/enclosing-friend-parent-publish"]
+
+[qualified-class-friend-owner]
+clause = "class.friend"
+claim = "Bind class and class template friends to the namespace of the out-of-line class definition and distinguish same-named templates in other scopes."
+support = "partial"
+positive = ["language/enclosing-friend-read-class", "language/enclosing-friend-read-template", "language/enclosing-friend-read-deep", "language/enclosing-friend-parent-template", "language/enclosing-friend-type-alias-template"]
+negative = ["diagnostics/enclosing-friend-hidden-namespace", "diagnostics/enclosing-friend-global-template"]
+boundary = ["language/enclosing-friend-alias-class", "language/enclosing-friend-inline-template"]
+
+[sibling-template-friend]
+clause = "temp.friend"
+claim = "Find a previously declared member template of an enclosing class in a nested class friend declaration, checking the parameter list and limiting access to the intended specializations."
+support = "partial"
+positive = ["templates/enclosing-friend-sibling", "templates/enclosing-friend-namespace", "templates/enclosing-friend-enclosing-template", "templates/enclosing-friend-independent", "templates/enclosing-friend-struct", "templates/enclosing-friend-unnamed", "templates/enclosing-friend-pack", "templates/enclosing-friend-mixed", "templates/enclosing-friend-dependent-value", "templates/enclosing-friend-template-template", "templates/enclosing-friend-constrained", "templates/enclosing-friend-second", "templates/enclosing-friend-shadow"]
+negative = ["diagnostics/enclosing-friend-other-specialization", "diagnostics/enclosing-friend-parameter-kind", "diagnostics/enclosing-friend-dependent-kind", "diagnostics/enclosing-friend-non-template-kind", "diagnostics/enclosing-friend-no-grant", "diagnostics/enclosing-friend-different-name"]
+boundary = ["templates/enclosing-friend-qualified", "templates/enclosing-friend-same-namespace", "templates/enclosing-friend-one-specialization"]
+
+[sibling-template-friend-point]
+clause = "dcl.type.elab"
+claim = "Use the nested class definition point for unqualified member template friends during delayed parsing, including out-of-line definitions and partial specializations."
+support = "partial"
+positive = ["templates/enclosing-friend-outside-first", "templates/enclosing-friend-outside-later", "templates/enclosing-friend-dependent-outside", "templates/enclosing-friend-dependent-non-template", "templates/enclosing-friend-partial-outside"]
+negative = ["diagnostics/enclosing-friend-late", "diagnostics/enclosing-friend-late-template", "diagnostics/enclosing-friend-late-inner", "diagnostics/enclosing-friend-late-mid", "diagnostics/enclosing-friend-late-dependent", "diagnostics/enclosing-friend-late-global"]
+boundary = ["templates/enclosing-friend-partial-inside", "templates/enclosing-friend-early-inner", "templates/enclosing-friend-mid-namespace"]
+
+[nested-virtual-complete-class]
+clause = "class.mem"
+claim = "Defer virtual member bodies until enclosing classes are complete, including nested destructors using later declarations and diagnostics for invalid member references."
+support = "partial"
+positive = ["language/enclosing-friend-listener", "language/enclosing-friend-private-listener", "language/enclosing-friend-pointer", "language/enclosing-friend-helper", "language/enclosing-friend-virtual-method", "language/enclosing-friend-override", "language/enclosing-friend-implicit-override", "language/enclosing-friend-static", "language/enclosing-friend-template-private", "language/enclosing-friend-template-method", "language/enclosing-friend-nested-type", "language/enclosing-friend-alias", "language/enclosing-friend-enum", "language/enclosing-friend-default-argument", "language/enclosing-friend-member-template"]
+negative = ["diagnostics/enclosing-friend-unused", "diagnostics/enclosing-friend-missing", "diagnostics/enclosing-friend-missing-dependent", "diagnostics/enclosing-friend-deleted", "diagnostics/enclosing-friend-deleted-dependent", "diagnostics/enclosing-friend-no-object"]
+boundary = ["language/enclosing-friend-nonvirtual", "language/enclosing-friend-earlier-field"]

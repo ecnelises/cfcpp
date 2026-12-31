@@ -528,6 +528,9 @@ struct Record {
   }
   Record *enclosing = nullptr;
   Function *enclosing_function = nullptr;
+  // Bind a friend of a deferred member class against the enclosing
+  // declarations available at its definition, before instantiation.
+  unsigned definition_point = 0;
   std::unordered_set<const Record *> friend_classes;
   std::unordered_set<const Function *> friend_functions;
   // Class and function template friendship follows the primary.
@@ -834,6 +837,9 @@ struct Template {
   Access access = Access::Public;
   vector<Scope> environment;
   size_t declared_at = 0;
+  // Nested patterns retain the outer lookup epoch in their tokens.
+  // Class-scope lookup also needs the point this definition was recorded.
+  unsigned definition_point = 0;
 };
 // Textual inclusions and header units declare entities in the global
 // module. Keep their identity shared, but track which units can name them.

@@ -426,14 +426,25 @@ bool Parser::friend_type(Record &record, Template *pattern) {
       // lookup went through a namespace alias or inline namespace.
       const Template *target = nullptr;
       bool qualified = name.contains("::");
+      // [dcl.type.elab] Unqualified lookup stops at the innermost
+      // namespace. A member template in an enclosing class may have
+      // been declared after the nested class body was saved.
+      auto visible = [&](const Template &candidate) {
+        if (qualified)
+          return true;
+        if (!candidate.owner)
+          return scope_of(candidate.name) == ns;
+        for (auto r = &record; r; r = r->enclosing)
+          if (r->enclosing == candidate.owner && r->definition_point)
+            return candidate.first_declaration <= r->definition_point;
+        return true;
+      };
       for (const auto &path : ordinary_paths(name, &loc, true)) {
         auto it = ctx.generic.find(path);
         if (it == ctx.generic.end())
           continue;
         for (auto candidate : it->second)
-          if (candidate->record && !candidate->partial) {
-            if (!qualified && scope_of(candidate->name) != ns)
-              continue;
+          if (candidate->record && !candidate->partial && visible(*candidate)) {
             if (target && target != candidate)
               diagnostic(loc, "ambiguous friend template '" + name + "'",
                          "E.lookup.ambiguous");

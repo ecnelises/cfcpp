@@ -13,6 +13,27 @@ Record &Context::new_record(const string &name, const Loc &loc) {
   record.type->record = &record;
   return record;
 }
+namespace {
+string record_namespace(const Record *r) {
+  while (r->enclosing)
+    r = r->enclosing;
+  return scope_of(r->name);
+}
+
+struct TypeNamespace {
+  string &current;
+  std::optional<string> previous;
+  void enter(string target) {
+    if (current != target)
+      previous = std::exchange(current, std::move(target));
+  }
+  ~TypeNamespace() {
+    if (previous)
+      current = std::move(*previous);
+  }
+};
+} // namespace
+
 Ty Parser::record(SpecifierUse use) {
   auto first_token = pos;
   auto key = pop();
@@ -223,6 +244,8 @@ Ty Parser::record(SpecifierUse use) {
     // A forward declaration from an importing unit may have created the
     // canonical type before we replay its owning header.
     t->record->loc = key.loc;
+    if (!t->record->primary_template)
+      t->record->definition_point = ctx.declarations.epoch;
     t->record->is_class = key.is("class");
     t->record->packing = key.packing;
     t->record->packed_members = bool(spec.attrs.packed);
@@ -276,6 +299,12 @@ Ty Parser::record(SpecifierUse use) {
       return t;
     }
   }
+  // The class-head-name can be qualified in an enclosing namespace.
+  // Friend declarations, including templates, belong to the innermost
+  // namespace of the class even when its definition is written outside it.
+  TypeNamespace space{ns};
+  if (define && !fn && !owner && name.contains("::") && (is("{") || is(":")))
+    space.enter(record_namespace(t->record));
   // An unnamed type in the alias has no implicit anonymous object.
   finish_record(t, key.loc, unnamed && use != SpecifierUse::Alias, define,
                 alignment);
@@ -844,26 +873,20 @@ Ty Parser::enumeration(SpecifierUse use) {
     Parser &p;
     Record *owner;
     Access access;
-    std::optional<string> space;
     ~RestoreEnumScope() {
       p.owner = owner;
       p.member_access = access;
-      if (space)
-        p.ns = std::move(*space);
     }
-  } restore{*this, owner, member_access, {}};
+  } restore{*this, owner, member_access};
+  TypeNamespace space{ns};
   if (qualified) {
     auto target = scope_of(t->name);
     if (auto it = ctx.type_access.find(t->name); it != ctx.type_access.end()) {
       owner = it->second.first;
       member_access = it->second.second;
-      auto enclosing = owner;
-      while (enclosing->enclosing)
-        enclosing = enclosing->enclosing;
-      target = scope_of(enclosing->name);
+      target = record_namespace(owner);
     }
-    if (ns != target)
-      restore.space = std::exchange(ns, std::move(target));
+    space.enter(std::move(target));
   }
   auto &members = ctx.enumerators[t];
   need("{");

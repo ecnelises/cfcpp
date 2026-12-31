@@ -281,6 +281,7 @@ void Parser::complete_class(Ty type, const Loc &loc) const {
     p.ns = def->scope;
     p.owner = def->owner;
   }
+  type->record->definition_point = def->definition_point;
   p.constrained = !def->constraint.empty();
   if (event) {
     event.row()["class_method"] =

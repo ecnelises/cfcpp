@@ -2046,6 +2046,7 @@ const Token *friend_list(const Tokens &ts, size_t start) {
 }
 } // namespace
 void Template::capture_lookup(unsigned epoch) {
+  definition_point = epoch;
   // Nested patterns retain the lookup point of their enclosing template.
   std::unordered_set<string_view> parameters;
   for (auto &param : params)
