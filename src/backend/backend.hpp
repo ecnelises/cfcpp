@@ -162,8 +162,11 @@ struct Frame {
   Signature incoming;
   vector<Type> types;
   vector<int> value, object;
-  // Scratch GP homes for local x64 values. A negative entry uses value.
+  // A block-local x64 value can live in a scratch GP register. An
+  // inexpensive constant or stack address can instead be reconstructed
+  // from its defining instruction at each use, even in another block.
   vector<int8_t> registers;
+  vector<int> rematerialize;
   int bytes = 0;
   int register_save = -1;
   int incoming_save = 0;

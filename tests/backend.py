@@ -768,18 +768,21 @@ int apply(Owner *object, int (Owner::*member)() const) {
             # the Windows home area for calls. A value crossing a label,
             # a call or a context save must not depend on a scratch register.
             value = dict(op="const", type="i32", id=1, imm=21)
+            # Use a run-time value to check preservation across clobbers.
+            dynamic = [dict(op="addr", id=4, type="ptr", symbol="input_value"),
+                       dict(op="load", id=1, type="i32", args=[4])]
             result = dict(op="ret", args=[1])
             examples = {
-                "product": [value, dict(op="const", type="i32", id=2, imm=2),
+                "product": [*dynamic, dict(op="const", type="i32", id=2, imm=2),
                             dict(op="mul", type="i32", id=3, args=[1, 2]),
                             dict(op="ret", args=[3])],
-                "double_value": [value, dict(op="add", type="i32", id=2, args=[1, 1]),
+                "double_value": [*dynamic, dict(op="add", type="i32", id=2, args=[1, 1]),
                                  dict(op="ret", args=[2])],
-                "across": [value, dict(op="jump", imm=1), dict(op="label", imm=1), result],
+                "across": [*dynamic, dict(op="jump", imm=1), dict(op="label", imm=1), result],
                 "restore_env": [dict(op="fenv_get", id=2, type="u64"),
                                 dict(op="fenv_set", args=[2]), value, result],
-                "after_call": [value, dict(op="call", symbol="effect"), result],
-                "after_save": [value, dict(op="addr", id=2, type="ptr", symbol="area"),
+                "after_call": [*dynamic, dict(op="call", symbol="effect"), result],
+                "after_save": [*dynamic, dict(op="addr", id=2, type="ptr", symbol="area"),
                                dict(op="save_context", id=3, type="i32", args=[2]), result],
             }
             functions = [dict(name=name, params=[], code=code, **{"return": "i32"})
@@ -790,6 +793,47 @@ int apply(Owner *object, int (Owner::*member)() const) {
                     source = json.dumps(dict(format="cfcpp.ir/1", target=target, functions=functions))
                     tool("codegen", "-o", obj, input=source)
                     self.check_unwind(obj.read_bytes(), [0, 0, 16, 16, 16, 48])
+
+        def test_x64_reconstructed_operands(self):
+            value = dict(op="const", type="i32", id=1, imm=21)
+            result = dict(op="ret", args=[1])
+            edge = [dict(op="jump", imm=1), dict(op="label", imm=1)]
+
+            def local(alignment):
+                return [dict(op="alloc", type="ptr", id=2, imm=16, extra=alignment), value,
+                        dict(op="store", args=[2, 1]), *edge,
+                        dict(op="load", type="i32", id=3, args=[2]), dict(op="ret", args=[3])]
+
+            examples = {
+                "product": ([value, dict(op="const", type="i32", id=2, imm=2),
+                             dict(op="mul", type="i32", id=3, args=[1, 2]),
+                             dict(op="ret", args=[3])], 0),
+                "double_value": ([value, dict(op="add", type="i32", id=2, args=[1, 1]),
+                                  dict(op="ret", args=[2])], 0),
+                "constant": ([value, *edge, result], 0),
+                "after_call": ([value, dict(op="call", symbol="effect"), result], 32),
+                "after_save": ([value, dict(op="addr", id=2, type="ptr", symbol="area"),
+                                dict(op="save_context", id=3, type="i32", args=[2]), result], 16),
+                "local": (local(16), 16),
+                "aligned": (local(32), 48),
+                # The constant feeding LDMXCSR needs a real stack slot,
+                # including when its defining block follows the use.
+                "environment": ([dict(op="jump", imm=2), dict(op="label", imm=1),
+                                 dict(op="fenv_set", args=[2]), dict(op="jump", imm=3),
+                                 dict(op="label", imm=2),
+                                 dict(op="const", type="u64", id=2, imm=0x1f80),
+                                 dict(op="jump", imm=1), dict(op="label", imm=3),
+                                 value, result], 16),
+            }
+            with tempfile.TemporaryDirectory() as tmp:
+                obj = Path(tmp) / "operand.obj"
+                for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
+                    for name, (code, frame) in examples.items():
+                        with self.subTest(target=target, name=name):
+                            fn = dict(name=name, params=[], code=code, **{"return": "i32"})
+                            module = dict(format="cfcpp.ir/1", target=target, functions=[fn])
+                            tool("codegen", "-o", obj, input=json.dumps(module))
+                            self.check_unwind(obj.read_bytes(), [frame])
 
         def test_windows_x64_unwind(self):
             # Cover a saved RBP alone, both sides of the 128 and 512K

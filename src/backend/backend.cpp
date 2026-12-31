@@ -211,7 +211,7 @@ Frame::Frame(const Function &f, Target t)
   if (t.arch == Target::X64)
     assign_x64(last, permanent);
   auto stack_home = [&](int v) {
-    return registers.empty() || registers[v] < 0;
+    return registers.empty() || (registers[v] < 0 && rematerialize[v] < 0);
   };
   auto reserve = [&]() {
     int n = bytes;
@@ -219,7 +219,7 @@ Frame::Frame(const Function &f, Target t)
     return n;
   };
   for (size_t i = 1; i < types.size(); ++i)
-    if (permanent[i])
+    if (permanent[i] && stack_home(int(i)))
       value[i] = reserve();
   vector<int> pool;
   for (int i = 0; i < int(f.code.size()); ++i) {

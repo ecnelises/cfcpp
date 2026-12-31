@@ -12,11 +12,23 @@ using namespace ir;
 void Frame::assign_x64(const vector<int> &last, const vector<bool> &permanent) {
   const auto &code = fn.code;
   registers.assign(types.size(), -1);
+  rematerialize.assign(types.size(), -1);
+  // LDMXCSR consumes a memory operand directly, unlike get(). Mark the
+  // operand even when its defining block follows the use in code order.
+  vector<bool> memory_only(types.size());
+  for (const auto &x : code)
+    if (x.op == FenvSet)
+      memory_only[x.args[0]] = true;
   int fence = int(code.size());
   int next[] = {fence, fence, fence, fence};
   for (int i = fence - 1; i >= 0; --i) {
     const auto &x = code[i];
     int v = x.dst;
+    if ((x.op == Const && !floating(x.type) && !memory_only[v]) ||
+        (x.op == Alloc && x.extra <= 16)) {
+      rematerialize[v] = i;
+      continue;
+    }
     if (v && !permanent[v] && last[v] > i && last[v] <= fence &&
         !floating(x.type) && x.op != FenvGet && x.op != SaveContext) {
       int end = last[v];
@@ -135,8 +147,20 @@ struct X64 : Encoder {
     out.u8(0x89);
     modrm(3, from, to);
   }
+  const Inst *recipe(int v) const {
+    int i = frame.rematerialize[v];
+    return i < 0 ? nullptr : &frame.fn.code[i];
+  }
   void get(int v, int reg = ax) {
-    if (frame.registers[v] >= 0)
+    if (const auto *x = recipe(v)) {
+      if (x->op == Const)
+        literal(normalize(x->imm, x->type), reg);
+      else {
+        rex(true, reg, sp);
+        out.u8(0x8d); // lea reg,[rsp+object]
+        memory(reg, sp, frame.object[v]);
+      }
+    } else if (frame.registers[v] >= 0)
       move_gp(reg, frame.registers[v]);
     else
       stack(true, reg, frame.value[v]);
@@ -191,32 +215,36 @@ struct X64 : Encoder {
       break;
     }
   }
-  void load(Type t) {
+  void load(Type t, int offset = -1) {
     switch (t) {
     case Bool:
     case U8:
-      bytes({0x0f, 0xb6, 0x00});
+      bytes({0x0f, 0xb6});
       break;
     case I8:
-      bytes({0x48, 0x0f, 0xbe, 0x00});
+      bytes({0x48, 0x0f, 0xbe});
       break;
     case U16:
-      bytes({0x0f, 0xb7, 0x00});
+      bytes({0x0f, 0xb7});
       break;
     case I16:
-      bytes({0x48, 0x0f, 0xbf, 0x00});
+      bytes({0x48, 0x0f, 0xbf});
       break;
     case I32:
-      bytes({0x48, 0x63, 0x00});
+      bytes({0x48, 0x63});
       break;
     case U32:
     case F32:
-      bytes({0x8b, 0x00});
+      bytes({0x8b});
       break;
     default:
-      bytes({0x48, 0x8b, 0x00});
+      bytes({0x48, 0x8b});
       break;
     }
+    if (offset < 0)
+      modrm(0, ax, ax);
+    else
+      memory(ax, sp, offset);
   }
   void atomic_write(const Inst &x) {
     bool compare = x.op == AtomicCompare;
@@ -248,12 +276,24 @@ struct X64 : Encoder {
       save(x.dst);
     }
   }
-  void store(Type t) {
+  void store(Type t, int offset = -1) {
     if (size(t) == 2)
       out.u8(0x66);
     if (size(t) == 8)
       out.u8(0x48);
-    bytes({size(t) == 1 ? 0x88u : 0x89u, 0x08}); // mov [rax],rcx
+    out.u8(size(t) == 1 ? 0x88 : 0x89);
+    if (offset < 0)
+      modrm(0, cx, ax);
+    else
+      memory(cx, sp, offset);
+  }
+  // A normally aligned stack object has a fixed displacement for the
+  // lifetime of this frame. Other addresses still have to be evaluated.
+  int address(int v) {
+    if (auto *x = recipe(v); x && x->op == Alloc)
+      return frame.object[v];
+    get(v);
+    return -1;
   }
   void branch(int label, bool conditional = false) {
     if (conditional)
@@ -369,17 +409,24 @@ struct X64 : Encoder {
           save(x.dst);
         } else if (p.reg == -1) {
           stack(true, ax, 16 + p.stack, bp);
+          extend(x.type == Bool ? U8 : x.type);
+          stack(false, ax, to);
+        } else if (p.fp && x.type == F32) {
+          // MOVD clears the upper half for raw GP copies of float arguments.
+          out.u8(0x66);
+          rex(false, p.reg, ax);
+          bytes({0x0f, 0x7e});
+          modrm(3, p.reg, ax);
           stack(false, ax, to);
         } else if (p.fp)
           fp_stack(false, p.reg, to, x.type);
-        else
+        else if (size(x.type) < 8) {
+          // Neither ABI passes a scalar integer argument in RAX.
+          move_gp(ax, p.reg);
+          extend(x.type == Bool ? U8 : x.type);
+          stack(false, ax, to);
+        } else
           stack(false, p.reg, to);
-      }
-    for (auto &x : frame.fn.code)
-      if (x.op == Arg && size(x.type) < 8) {
-        get(x.dst);
-        extend(x.type == Bool ? U8 : x.type);
-        save(x.dst);
       }
   }
   void cpuid(const Inst &x) {
@@ -751,6 +798,8 @@ struct X64 : Encoder {
     arguments();
     for (auto &x : frame.fn.code) {
       note(x);
+      if (x.dst && recipe(x.dst))
+        continue;
       switch (x.op) {
       case Nop:
       case Arg:
@@ -857,15 +906,15 @@ struct X64 : Encoder {
         break;
       case AtomicLoad:
       case Load:
-        get(x.args[0]);
-        load(x.type);
+        load(x.type, address(x.args[0]));
         save(x.dst);
         break;
-      case Store:
-        get(x.args[0]);
+      case Store: {
+        int offset = address(x.args[0]);
         get(x.args[1], cx);
-        store(types[x.args[1]]);
+        store(types[x.args[1]], offset);
         break;
+      }
       case Copy:
       case Fill:
         copy(x);
