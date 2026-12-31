@@ -4212,8 +4212,9 @@ Ty Parser::template_type(string name, Loc loc, bool name_only,
   auto args = template_args();
   std::unique_ptr<Parser> use;
   vector<TemplateArgument> resolved;
-  Template *sequence = nullptr;
-  if (builtin_type_template(name)) {
+  Template *selected = nullptr;
+  bool builtin = builtin_type_template(name);
+  if (builtin) {
     string_view id(name);
     if (id.starts_with("::"))
       id.remove_prefix(2);
@@ -4226,19 +4227,19 @@ Ty Parser::template_type(string name, Loc loc, bool name_only,
                  "E.template");
     auto &scope = binding.scopes.back();
     if (id == "__type_pack_element") {
-      auto index = constant(ctx, scope.vars.at("__index")->folded);
-      auto &pack = scope.packs.at("__elements").names;
+      auto index = constant(ctx, scope.vars.at(head.params[0].name)->folded);
+      auto &pack = scope.packs.at(head.params[1].name).names;
       if (index >= pack.size())
         diagnostic(loc, "type pack index out of range",
                    "E.template.pack.index");
       return scope.names.at(pack[index]);
     }
-    sequence = scope.names.at("__sequence")->deduction;
-    Ty element = scope.names.at("__element");
-    if (!sequence || !element->integral())
+    selected = scope.names.at(head.params[0].name)->deduction;
+    Ty element = scope.names.at(head.params[1].name);
+    if (!selected || !element->integral())
       diagnostic(loc, "integer sequence requires an integral element type",
                  "E.template.pack");
-    auto count = constant(ctx, scope.vars.at("__length")->folded);
+    auto count = constant(ctx, scope.vars.at(head.params[2].name)->folded);
     if (DependentValue::signed_kind(element->k) && int64_t(count) < 0)
       diagnostic(loc, "integer sequence length must be non-negative",
                  "E.template.pack");
@@ -4253,17 +4254,21 @@ Ty Parser::template_type(string name, Loc loc, bool name_only,
       resolved.push_back({nullptr, ctx.literal(loc, element, i)});
   } else if (auto type = lookup_type(name, true, nullptr, kind);
              type && type->k == K::Deduced) {
-    if (type->deduction && type->deduction->variable)
+    // [temp.arg.template] A template template argument has already been
+    // looked up and access-checked at its point of use. Its declaration
+    // need not be visible from the definition (e.g. in another module).
+    selected = type->deduction;
+    if (!selected || (!selected->record && !selected->alias))
       diagnostic(loc, "expected a type template", "E.template");
     use = parameter_arguments(name, args, loc);
-    name = "::" + type->name;
   }
   auto candidates =
-      sequence ? vector<Template *>{sequence} : type_templates(name, loc, kind);
+      selected ? vector<Template *>{selected} : type_templates(name, loc, kind);
   auto supplied =
-      sequence ? TemplateArguments(resolved) : TemplateArguments(args);
+      builtin ? TemplateArguments(resolved) : TemplateArguments(args);
   for (auto def : candidates) {
-    require_access(def->owner, def->access, def->name, loc);
+    if (!selected || builtin)
+      require_access(def->owner, def->access, def->name, loc);
     Parser p(ctx, def->record ? Tokens{} : def->body);
     p.template_depth = template_depth + 1;
     p.scopes = scopes;

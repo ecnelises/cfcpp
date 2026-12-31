@@ -5498,6 +5498,39 @@ export template<class U, class T> void end(T *p) { p->~U(); }
             (self.path / unit).unlink()
             self.check_result(*flags, "--module-file=defaults.cfmi", user)
 
+        def test_imported_concept_template_arguments(self):
+            flags = ("--target=vm", "-std=c++20")
+            unit = "semantic_local_template.cppm"
+            user = "semantic-local-template.cpp"
+            self.fixture(unit)
+            self.fixture(user)
+            self.write("nested.cpp", """import semantic_local_template;
+class Owner {
+  template<class T> struct Box { T value; };
+  template<class T> using PtrBox = Box<T *>;
+  template<class T> struct Other { T different; };
+public:
+  static int check() {
+    static_assert(HasValue<Box, int> && HasValue<PtrBox, int>);
+    static_assert(!HasValue<Other, int>);
+    return 42;
+  }
+};
+int main() { return Owner::check(); }""")
+            self.write("bad.cpp", """import semantic_local_template;
+class Owner { template<class T> struct Box { T value; }; };
+static_assert(HasValue<Owner::Box, int>);""")
+            for mode in ("full", "semantic"):
+                args = ("--module-semantic-only",) if mode == "semantic" else ()
+                self.invoke("", *flags, "--precompile", unit, *args, "-o", mode + ".cfmi")
+            (self.path / unit).unlink()
+            for mode in ("full", "semantic"):
+                with self.subTest(mode=mode):
+                    image = "--module-file=" + mode + ".cfmi"
+                    self.check_result(*flags, image, user)
+                    self.check_result(*flags, image, "nested.cpp")
+                    self.diagnostic("E.member.access", *flags, image, "-fsyntax-only", "bad.cpp")
+
         def test_semantic_concept_arguments(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("argument", "head", "result"):

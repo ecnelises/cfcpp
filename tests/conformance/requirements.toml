@@ -9947,3 +9947,18 @@ support = "partial"
 positive = ["templates/definition-class-head-type", "templates/definition-class-head-nested"]
 negative = ["diagnostics/definition-class-head-sibling", "diagnostics/definition-class-head-forward", "diagnostics/definition-class-head-alias"]
 boundary = ["templates/definition-class-head-value", "templates/definition-class-head-parameter"]
+
+[template-bound-name-access]
+clause = "temp.arg.template"
+claim = "Apply a template template argument by its bound declaration after checking access at the site where it is supplied."
+support = "partial"
+positive = ["templates/bound-template-concept", "templates/bound-template-alias", "templates/bound-template-wrapper", "templates/bound-template-function", "templates/bound-template-variable", "templates/bound-template-alias-concept", "templates/bound-template-alias-alias", "templates/bound-template-alias-function", "templates/bound-template-alias-variable", "templates/bound-template-cv-alias", "templates/bound-template-cv-function", "templates/bound-template-protected", "templates/bound-template-protected-function"]
+negative = ["diagnostics/bound-template-inaccessible", "diagnostics/bound-template-inaccessible-variable", "diagnostics/bound-template-inaccessible-function", "diagnostics/bound-template-inaccessible-alias", "diagnostics/bound-template-inaccessible-nested"]
+boundary = ["templates/bound-template-public-function", "templates/bound-template-public-concept"]
+
+[template-bound-sequence-alias]
+clause = "intseq.make"
+claim = "Instantiate make_integer_sequence through a private alias bound to a template template parameter."
+support = "partial"
+positive = ["library/bound-template-sequence", "library/bound-template-sequence-member", "library/bound-template-sequence-long"]
+boundary = ["library/bound-template-sequence-empty", "library/bound-template-sequence-bool"]
