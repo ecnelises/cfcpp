@@ -942,6 +942,26 @@ Expr Parser::primary() {
       return initialize(type, init, list_init);
     }
     require_destructor(type, t.loc);
+    if (type->k == K::Void) {
+      // [expr.type.conv] A single parenthesized expression is a cast.
+      // Otherwise only an empty initializer (after expansion) is valid.
+      bool braces = is("{");
+      Args args;
+      if (braces)
+        args = braced()->children;
+      else {
+        need("(");
+        args = list(")");
+      }
+      if (args.empty())
+        return cast.mark(ctx.literal(t.loc, ty[K::Void], 0));
+      if (!braces && args.size() == 1 &&
+          !(args.front()->kind == N::Init && !args.front()->type))
+        return cast.mark(
+            convert(args.front(), ty[K::Void], Conversion::Explicit));
+      diagnostic(t.loc, "invalid initializer in conversion to void",
+                 "E.type.conversion");
+    }
     if (is("{"))
       return cast.mark(direct_list(type, braced()));
     if (take("(")) {

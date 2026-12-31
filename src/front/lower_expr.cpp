@@ -947,6 +947,10 @@ int Lower::value(Expr e) {
   case N::MemberRelation:
     return member_relation(e);
   case N::Literal:
+    // [expr.type.conv] An empty conversion to void produces no value
+    // and must not create a constant with a void result in the IR.
+    if (e->type->k == K::Void)
+      return 0;
     if (e->type->member_function())
       return member_value(e);
     return b.literal(e->bits, t);
