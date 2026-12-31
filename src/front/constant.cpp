@@ -143,6 +143,10 @@ Maybe quick(Expr e) {
       return a;
     if (e->text == "!")
       return Constant{uint64_t(!a->bits)};
+    if (!a->bits && (e->text == "clz.nonzero" || e->text == "ctz.nonzero"))
+      return {};
+    if (e->text == "clz.sign" && (a->bits >> (8 * ir::size(t) - 1)))
+      a->bits = ir::normalize(~a->bits, t);
     auto op = e->kind == N::Cast ? ir::Cast : unary_operation(e->text);
     auto bits =
         ir::evaluate(op, e->arg()->type->ir_type(), t, a->bits, 0, true);

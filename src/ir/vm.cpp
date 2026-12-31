@@ -2069,6 +2069,9 @@ void VM::execute_frame() {
                 "constant evaluation");
         if (x.imm == 8)
           ub("noreturn", "function declared [[noreturn]] returned normally");
+        if (x.imm == 9)
+          ub("bit-count",
+             "zero argument to a bit count requiring a nonzero operand");
         ub("guard", "failed a semantic check");
       }
       continue;

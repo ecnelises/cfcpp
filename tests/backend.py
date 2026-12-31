@@ -892,6 +892,10 @@ int main() {
 """
             self.check_x64_program(source)
 
+        def test_x64_bit_builtins(self):
+            source = Path(__file__).with_name("programs") / "bit-builtins.cpp"
+            self.check_x64_program(source.read_text(encoding="utf-8"))
+
         def test_x64_memory_operands(self):
             # Fixed fields, an address used as its own stored value, and
             # signed displacements just inside and outside the disp8 range.

@@ -53,9 +53,9 @@ ir::Op unary_operation(string_view op) {
     return ir::Neg;
   if (op == "~")
     return ir::Not;
-  if (op == "clz")
+  if (op == "clz" || op == "clz.nonzero" || op == "clz.sign")
     return ir::Clz;
-  if (op == "ctz")
+  if (op == "ctz" || op == "ctz.nonzero")
     return ir::Ctz;
   if (op == "popcount")
     return ir::Popcount;
@@ -1094,6 +1094,14 @@ int Lower::value(Expr e) {
       return x;
     if (e->text == "!")
       return b.emit(ir::Eq, ir::Bool, {x, b.literal(0, ir::Bool)});
+    if (checked && (e->text == "clz.nonzero" || e->text == "ctz.nonzero"))
+      b.emit(ir::Guard, ir::Void, {cast(x, t, ir::Bool)}, 9);
+    if (e->text == "clz.sign") {
+      // Complement a negative operand so the leading run is all zeros.
+      int sign = b.emit(ir::Shr, t, {x, b.literal(8 * ir::size(t) - 1, t)});
+      int mask = b.emit(ir::Neg, t, {sign});
+      x = b.emit(ir::BitXor, t, {x, mask});
+    }
     return b.emit(unary_operation(e->text), t, {x});
   }
   case N::Cast: {

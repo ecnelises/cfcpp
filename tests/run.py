@@ -801,6 +801,27 @@ int f(unsigned *p, int *q) { __cpuid(p, 1); __cpuidex(q, 0, 1); return __rdtsc()
         self.assertEqual(instructions(declarations, "-fms-extensions"),
                          ["x86_cpuid", "x86_cpuid", "x86_timestamp", "x86_timestamp"])
 
+    def test_bit_builtins(self):
+        source = ROOT / "tests/programs/bit-builtins.cpp"
+        for year in (20, 23, 26):
+            for opt in ("-O0", "-O2"):
+                report = tool("", "--run", "--json", "--target=vm", f"-std=c++{year}",
+                              opt, source)
+                self.assertEqual(json.loads(report)["result"], 42)
+        for expression in ("__builtin_ffs()", "__builtin_popcount(1, 2)",
+                           "__builtin_clz((int*)0)", "__builtin_parity(S{})"):
+            text = f"struct S{{}}; auto v = {expression};"
+            tool("", "-fsyntax-only", "-", input=text, ok=False)
+        for name in ("__builtin_clz", "__builtin_ctzl", "__builtin_clzll"):
+            for text in (f"constexpr auto n = {name}(0);",
+                         f"constexpr int f(int x) {{ return {name}(x); }} static_assert(f(0));"):
+                error = tool("", "-fsyntax-only", "-", input=text, ok=False)
+                self.assertIn("E.constexpr", error)
+            text = f"int main() {{ volatile unsigned x = 0; return {name}(x); }}"
+            for opt in ("-O0", "-O2"):
+                error = tool("", "--target=vm", "--run", opt, "-", input=text, ok=False)
+                self.assertIn("E.vm.ub.bit-count", error)
+
     def test_floating_builtins(self):
         source = r"""
 #if !__has_builtin(__builtin_nan) || !__has_builtin(__builtin_nansf) || !__has_builtin(__builtin_huge_vall)

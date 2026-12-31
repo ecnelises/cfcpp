@@ -1,4 +1,5 @@
 #include "front/allocation.hpp"
+#include "front/bit_builtin.hpp"
 #include "front/floating_builtin.hpp"
 #include "front/parser.hpp"
 #include "front/precedence.hpp"
@@ -753,6 +754,42 @@ Expr Parser::primary() {
     auto image = convert(expression(2), ty[K::ULLong]);
     need(")");
     return ctx.make(N::Fenv, t.loc, ty[K::Void], {image});
+  }
+  if (auto op = bit_builtin(t.text)) {
+    using B = BitBuiltin;
+    auto parameter = ty[op->width == B::LongLong ? K::LLong
+                        : op->width == B::Long   ? K::Long
+                                                 : K::Int];
+    auto bits = ty.unsigned_of(parameter);
+    bool signed_input =
+        op->operation == B::First || op->operation == B::Redundant;
+    pop();
+    need("(");
+    auto x = convert(expression(2), signed_input ? parameter : bits);
+    need(")");
+    auto count = [&](string operation) {
+      auto value = ctx.make(N::Unary, t.loc, bits, {convert(x, bits)},
+                            std::move(operation));
+      return convert(value, ty[K::Int]);
+    };
+    switch (op->operation) {
+    case B::Leading:
+      return count("clz.nonzero");
+    case B::Trailing:
+      return count("ctz.nonzero");
+    case B::Population:
+      return count("popcount");
+    case B::Parity:
+      return binary("&", count("popcount"), literal(t.loc, 1), t.loc);
+    case B::First: {
+      // Our total ctz operation returns the width on zero. Map just
+      // that result to zero without evaluating the argument twice.
+      auto position = binary("+", count("ctz"), literal(t.loc, 1), t.loc);
+      return binary("%", position, literal(t.loc, 8 * bits->size() + 1), t.loc);
+    }
+    case B::Redundant:
+      return binary("-", count("clz.sign"), literal(t.loc, 1), t.loc);
+    }
   }
   if (take("__builtin_cfcpp_clz") || take("__builtin_cfcpp_ctz") ||
       take("__builtin_cfcpp_popcount")) {
