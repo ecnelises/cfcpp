@@ -9708,3 +9708,19 @@ support = "partial"
 positive = ["templates/dependent-prefix-static-call", "templates/dependent-prefix-static-value", "templates/dependent-prefix-static-template", "templates/dependent-prefix-type-functional"]
 negative = ["diagnostics/dependent-prefix-argument-delimiter"]
 boundary = ["templates/dependent-prefix-absent-call", "templates/dependent-prefix-absent-type", "templates/dependent-prefix-absent-value", "templates/dependent-prefix-absent-specialization", "templates/dependent-prefix-absent-parameter", "templates/dependent-prefix-absent-template", "templates/dependent-prefix-return-call", "templates/dependent-prefix-return-value", "templates/dependent-prefix-constrained-call", "templates/dependent-prefix-type-value", "templates/dependent-prefix-type-ctor"]
+
+[template-attributed-declaration]
+clause = "temp.res"
+claim = "Preserve the declaration boundary through leading attributes and register the declared name inside the current template body."
+support = "partial"
+positive = ["templates/attribute-local-pointer", "templates/attribute-local-cv-pointer", "templates/attribute-local-dependent-pointer", "templates/attribute-local-builtin", "templates/attribute-local-parenthesized", "templates/attribute-local-reference", "templates/attribute-local-deduced"]
+negative = ["diagnostics/attribute-local-initializer", "diagnostics/attribute-local-use", "diagnostics/attribute-local-before-declaration", "diagnostics/attribute-local-after-name", "diagnostics/attribute-local-duplicate"]
+boundary = ["templates/attribute-local-trailing", "templates/attribute-local-consecutive", "templates/attribute-local-plain", "templates/attribute-local-paren-init"]
+
+[template-prefix-attribute-scope]
+clause = "temp.local"
+claim = "Check local declaration scope and template parameter hiding for attributed declarations, including statements and templates that are never instantiated."
+support = "partial"
+positive = ["templates/attribute-local-for-init", "templates/attribute-local-if-init", "templates/attribute-local-switch-init", "templates/attribute-local-condition", "templates/attribute-local-block", "templates/attribute-local-redeclare", "templates/attribute-local-array", "templates/attribute-local-class", "templates/attribute-local-qualified", "templates/attribute-local-template-id", "templates/attribute-local-const-pointer", "templates/attribute-local-decltype", "templates/attribute-local-structured"]
+negative = ["diagnostics/attribute-local-escaped", "diagnostics/attribute-local-no-args", "diagnostics/attribute-local-shadow-parameter", "diagnostics/attribute-local-unused-shadow", "diagnostics/attribute-local-unused-lookup"]
+boundary = ["templates/attribute-local-static", "templates/attribute-local-lambda", "templates/attribute-local-successive", "templates/attribute-local-uninstantiated"]

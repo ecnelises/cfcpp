@@ -1114,9 +1114,9 @@ void Parser::check_definition_names(const Template &def,
            prev.is("typename") || prev.is("namespace");
   };
   auto class_name = def.record ? unqualified(def.name) : string{};
-  size_t after_head = 0;
+  size_t after_prefix = 0;
   auto is_stmt_boundary = [&](size_t i) {
-    if (i <= body + 1 || i == after_head)
+    if (i <= body + 1 || i == after_prefix)
       return true;
     auto &prev = def.body[i - 1];
     return prev.is("{") || prev.is("}") || prev.is(";") ||
@@ -1170,8 +1170,13 @@ void Parser::check_definition_names(const Template &def,
     }
     if (tok.is("[") && i + 1 < body_end && def.body[i + 1].is("[")) {
       auto end = specifier_end(def.body, i);
-      if (end > i)
+      if (end > i) {
+        // A leading attribute-specifier still leaves us at the start
+        // of this declaration. Attributes on a declarator do not.
+        if (is_stmt_boundary(i))
+          after_prefix = end;
         i = end - 1;
+      }
       continue;
     }
     if (def.record && is_stmt_boundary(i) && tok.is("template") &&
@@ -1182,7 +1187,7 @@ void Parser::check_definition_names(const Template &def,
         size_t used = 0;
         parse_template_head(ctx, def, std::span(def.body).subspan(i, end - i),
                             head, used);
-        after_head = end;
+        after_prefix = end;
         i = end - 1;
         continue;
       }
