@@ -6,7 +6,24 @@ from pathlib import Path
 import subprocess
 
 from llvm_objects import sdk_flags
-from llvm_windows import checksum
+from llvm_windows import checksum, invoke
+
+
+def check_headers(build, compiler, flags, standard):
+    # The driver also searches the working directory. A probe in the
+    # cfcpp checkout could hide a missing resource directory in Ninja.
+    build.mkdir(parents=True, exist_ok=True)
+    source = b"""#include <sys/types.h>
+#include <unistd.h>
+#include <algorithm>
+static_assert(sizeof(ssize_t) == sizeof(void*));
+static_assert(std::max(20, 42) == 42);
+"""
+    try:
+        invoke(build, [compiler, *flags, f"-std=c++{standard}", "-fsyntax-only", "-"], source)
+    except RuntimeError as error:
+        raise RuntimeError("LLVM header probe failed in the build directory. "
+                           "Check the driver installation and lib/cfcpp resources.") from error
 
 
 def configure(source, build, compiler, standard, opt):
@@ -29,6 +46,7 @@ def configure(source, build, compiler, standard, opt):
     else:
         target = "x86_64-windows-msvc"
         flags = ["--target=" + target, "-O" + str(opt), "-DGNU_ATOMICS=1", *sdk_flags(target)]
+        check_headers(build, compiler, flags, standard)
         command.extend([
             "--toolchain", root / "cmake/cfcpp.cmake",
             "-DCMAKE_PROJECT_LLVM_INCLUDE=" + (root / "tests/llvm_project.cmake").as_posix(),
