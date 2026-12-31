@@ -9541,3 +9541,51 @@ support = "partial"
 positive = ["language/declarator-group-compare", "language/declarator-group-void", "language/declarator-group-repeated", "language/declarator-group-field", "language/declarator-group-invoke", "language/declarator-group-increment", "language/declarator-group-logical", "language/declarator-group-shift", "language/declarator-group-condition", "language/declarator-group-alternate", "language/declarator-group-alias", "language/declarator-group-decltype-value", "language/declarator-group-sizeof-value"]
 negative = ["diagnostics/declarator-group-unary-cast", "diagnostics/declarator-group-pointer-cast", "diagnostics/declarator-group-single-argument", "diagnostics/declarator-group-sizeof-function", "diagnostics/declarator-group-preincrement"]
 boundary = ["language/declarator-group-function-pointer", "language/declarator-group-indirection", "language/declarator-group-reference"]
+
+[ordering-primary-defaults]
+clause = "temp.deduct.partial"
+claim = "Complete short template-ids against the primary declaration before comparing function template parameters, including chained defaults and non-deduced arguments."
+support = "partial"
+positive = ["templates/ordering-default-short", "templates/ordering-default-tail", "templates/ordering-default-two", "templates/ordering-default-repeated", "templates/ordering-default-pointer", "templates/ordering-default-relation", "templates/ordering-default-constraint", "templates/ordering-default-nested", "templates/ordering-default-alias", "templates/ordering-default-explicit", "templates/ordering-default-wrap", "templates/ordering-default-alias-pointers", "templates/ordering-default-shadow", "templates/ordering-default-forward", "templates/ordering-default-namespace", "templates/ordering-default-namespace-alias", "templates/ordering-default-inner", "templates/ordering-default-depth", "templates/ordering-default-before-pack"]
+negative = ["diagnostics/ordering-default-independent", "diagnostics/ordering-default-source", "diagnostics/ordering-default-nested-cross"]
+boundary = ["templates/ordering-default-reverse", "templates/ordering-default-fixed", "templates/ordering-default-sibling", "templates/ordering-default-empty-pack"]
+
+[ordering-default-declarator]
+clause = "temp.deduct.partial"
+claim = "Respect the type structure and parameter kind of defaulted arguments during partial ordering, including cv-qualification, reference collapsing, template and constant arguments."
+support = "partial"
+positive = ["templates/ordering-default-const-pointer", "templates/ordering-default-const-pointee", "templates/ordering-default-pointer-depth", "templates/ordering-default-lref", "templates/ordering-default-rref", "templates/ordering-default-cv", "templates/ordering-default-literal", "templates/ordering-default-function-pointer", "templates/ordering-default-member-pointer", "templates/ordering-default-template-head", "templates/ordering-default-value", "templates/ordering-default-value-chain", "templates/ordering-default-explicit-size"]
+negative = ["diagnostics/ordering-default-sizeof", "diagnostics/ordering-default-arithmetic"]
+boundary = ["templates/ordering-default-ref-cv", "templates/ordering-default-number"]
+
+[ordering-default-specializations]
+clause = "temp.deduct.partial"
+claim = "Order class and variable partial specializations using both the defaults of the specialized primary and the defaults of templates nested in its arguments."
+support = "partial"
+positive = ["templates/ordering-default-class-inner", "templates/ordering-default-class-two", "templates/ordering-default-class-alias", "templates/ordering-default-class-wrapper", "templates/ordering-default-class-chain", "templates/ordering-default-class-requires", "templates/ordering-default-variable-inner", "templates/ordering-default-variable-two", "templates/ordering-default-variable-relation", "templates/ordering-default-class-direct", "templates/ordering-default-class-direct-repeat", "templates/ordering-default-class-direct-pointer", "templates/ordering-default-class-direct-chain", "templates/ordering-default-class-direct-alias", "templates/ordering-default-class-direct-requires", "templates/ordering-default-variable-direct", "templates/ordering-default-variable-direct-pointer", "templates/ordering-default-variable-direct-chain", "templates/ordering-default-variable-direct-alias"]
+negative = ["diagnostics/ordering-default-class-intersection", "diagnostics/ordering-default-variable-intersection", "diagnostics/ordering-default-class-direct-cross", "diagnostics/ordering-default-class-direct-wrapper", "diagnostics/ordering-default-variable-direct-cross"]
+boundary = ["templates/ordering-default-variable-pack", "templates/ordering-default-variable-wrapper"]
+
+[ordering-dependent-head-arity]
+clause = "temp.arg.template"
+claim = "Compare fixed and variadic template template parameters with different arities on the common arguments while retaining deductions, repeated parameters and explicit inner defaults."
+support = "partial"
+positive = ["templates/ordering-default-named-head", "templates/ordering-default-three", "templates/ordering-default-class-three", "templates/ordering-default-variable-three", "templates/ordering-default-variable-head", "templates/ordering-default-binary", "templates/ordering-default-class-binary", "templates/ordering-default-variable-arity", "templates/ordering-default-linked", "templates/ordering-default-head-repeat", "templates/ordering-default-head-pack", "templates/ordering-default-class-head-pack", "templates/ordering-default-variable-prefix", "templates/ordering-default-head-default", "templates/ordering-default-head-common", "templates/ordering-default-variable-common"]
+negative = ["diagnostics/ordering-default-class-head-cross", "diagnostics/ordering-default-variable-head-cross", "diagnostics/ordering-default-head-pointer", "diagnostics/ordering-default-class-head-conflict", "diagnostics/ordering-default-class-prefix-cross"]
+boundary = ["templates/ordering-default-inner-default", "templates/ordering-default-class-head-default", "templates/ordering-default-variable-head-default", "templates/ordering-default-explicit-long"]
+
+[ordering-primary-identity]
+clause = "temp.spec"
+claim = "Diagnose a purported partial specialization that merely renames the primary parameters while preserving valid changes in type, parameter relationships and pack structure."
+support = "partial"
+positive = ["templates/ordering-default-omitted", "templates/ordering-default-variable-repeat", "templates/ordering-default-primary-pointer", "templates/ordering-default-prefix", "templates/ordering-default-pack-repeat"]
+negative = ["diagnostics/ordering-default-primary-type", "diagnostics/ordering-default-variable-type", "diagnostics/ordering-default-primary-default", "diagnostics/ordering-default-variable-defaults", "diagnostics/ordering-default-primary-pack", "diagnostics/ordering-default-variable-tail", "diagnostics/ordering-default-primary-number", "diagnostics/ordering-default-variable-ref", "diagnostics/ordering-default-primary-dependent", "diagnostics/ordering-default-variable-auto", "diagnostics/ordering-default-primary-template", "diagnostics/ordering-default-variable-template-pack", "diagnostics/ordering-default-primary-mixed", "diagnostics/ordering-default-primary-alias", "diagnostics/ordering-default-variable-alias", "diagnostics/ordering-default-primary-zero"]
+boundary = ["templates/ordering-default-empty-tail", "templates/ordering-default-typed", "templates/ordering-default-variable-cv"]
+
+[ordering-primary-constraints]
+clause = "temp.constr.order"
+claim = "Compare the associated constraints of a primary and an otherwise identical partial specialization after parameter renaming, including concept refinement, conjunction and template template parameters."
+support = "partial"
+positive = ["templates/ordering-default-concept", "templates/ordering-default-requires", "templates/ordering-default-refine", "templates/ordering-default-variable-refine", "templates/ordering-default-conjunction", "templates/ordering-default-variable-conjunction", "templates/ordering-default-requires-refine", "templates/ordering-default-template-requires"]
+negative = ["diagnostics/ordering-default-same-concept", "diagnostics/ordering-default-missing-concept", "diagnostics/ordering-default-unrelated", "diagnostics/ordering-default-variable-unrelated", "diagnostics/ordering-default-same-requires", "diagnostics/ordering-default-same-expression", "diagnostics/ordering-default-weaker", "diagnostics/ordering-default-variable-weaker"]
+boundary = ["templates/ordering-default-true", "templates/ordering-default-predicate"]

@@ -86,7 +86,7 @@ Parser::select_specialization(const Template &primary,
     auto &a = *x.pattern, &b = *y.pattern;
     if (a.params.empty() || b.params.empty())
       return a.params.empty() && !b.params.empty();
-    if (auto order = order_specializations(*this, a, b)) {
+    if (auto order = order_specializations(*this, primary, a, b)) {
       if (*order != std::partial_ordering::equivalent)
         return *order == std::partial_ordering::greater;
     } else if (x.rank != y.rank)

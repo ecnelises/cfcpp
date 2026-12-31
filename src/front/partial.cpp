@@ -57,7 +57,17 @@ struct Pattern {
   bool nondeduced = false;
   FunctionQualifiers function;
   bool trailing_pack = false;
-  bool operator==(const Pattern &) const = default;
+  // Which template parameters were exposed affects deduction of a
+  // template name, but never the identity of the completed type.
+  size_t defaulted = 0;
+  bool fixed_head = false;
+  bool operator==(const Pattern &other) const {
+    return name == other.name && parameter == other.parameter &&
+           cv == other.cv && arguments == other.arguments &&
+           reference == other.reference && expansion == other.expansion &&
+           nondeduced == other.nondeduced && function == other.function &&
+           trailing_pack == other.trailing_pack;
+  }
 
   bool deducible() const {
     if (nondeduced)
@@ -155,6 +165,79 @@ size_t dependent_type(const TemplateMatch &match, const Tokens &form,
 std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
                                  size_t index, bool outer, int depth = 0);
 
+// [temp.param] Read a default in the primary declaration's scope, then
+// substitute previously formed arguments by position. Copying a pattern
+// preserves the declarator layers in a default such as U = const T when
+// T itself is a pointer, and leaves the candidate's parameters symbolic.
+bool complete_arguments(Parser &parser, const Template &primary,
+                        vector<Pattern> &args, size_t offset, int depth,
+                        size_t count) {
+  if (args.size() - offset >= count)
+    return true;
+  TemplateMatch lexical{parser, primary};
+  // Chained defaults can duplicate earlier arguments at every step.
+  // Bound the size of the projected tree before making a copy.
+  size_t budget = 65536;
+  auto charge = [&](auto &&visit, const Pattern &p, int level) -> bool {
+    if (level > 64 || !budget)
+      return false;
+    --budget;
+    for (auto &part : p.arguments)
+      if (!visit(visit, part, level + 1))
+        return false;
+    return true;
+  };
+  auto substitute = [&](auto &&visit, Pattern &p, int level) -> bool {
+    if (level > 64)
+      return false;
+    if (!p.parameter) {
+      for (auto &part : p.arguments)
+        if (!visit(visit, part, level + 1))
+          return false;
+      return true;
+    }
+    auto it = std::ranges::find(primary.params, p.name, &TemplateParam::name);
+    // A nested template head can also refer to parameters of the
+    // enclosing candidate. Leave those symbolic in the resulting type.
+    if (it == primary.params.end())
+      return false;
+    if (size_t(it - primary.params.begin()) >= count)
+      return true;
+    auto index = offset + size_t(it - primary.params.begin());
+    if (index >= args.size())
+      return false;
+    const auto &bound = args[index];
+    if (!charge(charge, bound, level) ||
+        (bound.reference != K::Void && p.cv.size() > 1))
+      return false;
+    Pattern result = bound;
+    if (result.reference == K::Void)
+      result.cv.back() |= p.cv.front();
+    result.cv.insert(result.cv.end(), p.cv.begin() + 1, p.cv.end());
+    if (p.reference != K::Void && result.reference != K::Ref)
+      result.reference = p.reference;
+    p = std::move(result);
+    return true;
+  };
+  for (size_t i = args.size() - offset; i < count; ++i) {
+    auto &param = primary.params[i];
+    if (param.pack)
+      break;
+    if (!param.has_default())
+      return false;
+    auto form = param.default_tokens(primary);
+    std::optional<Pattern> value;
+    if (!param.type && !param.template_params && form.size() > 1)
+      value = non_deduced_pattern(lexical, form, 0);
+    else
+      value = read_type(lexical, std::move(form), 0, false, depth + 1);
+    if (!value || !substitute(substitute, *value, depth + 1))
+      return false;
+    args.push_back(std::move(*value));
+  }
+  return true;
+}
+
 std::optional<Pattern> function_type(const TemplateMatch &match,
                                      FunctionPattern fn, size_t index,
                                      bool outer, int depth) {
@@ -239,6 +322,7 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
   }
   Pattern type;
   const vector<TemplateParam> *head = primary ? &primary->params : nullptr;
+  const TemplateParam *formal = nullptr;
   auto start = outer ? array_declarator(form) : 0;
   if (start) {
     auto element = read_type(match, Tokens(form.begin(), form.begin() + start),
@@ -382,6 +466,25 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
         }
         type.arguments.push_back(std::move(*item));
       }
+      if (!type.trailing_pack && head) {
+        auto written = type.arguments.size();
+        if (formal) {
+          type.fixed_head = head->empty() || !head->back().pack;
+          if (written - 1 < head->size() && !(*head)[written - 1].pack) {
+            auto lexical = formal->parameter_head(token.loc);
+            lexical.params.insert(lexical.params.end(),
+                                  match.def.params.begin(),
+                                  match.def.params.end());
+            if (!complete_arguments(match.parser, lexical, type.arguments, 1,
+                                    depth, head->size()))
+              return {};
+          }
+        } else if (primary &&
+                   !complete_arguments(match.parser, *primary, type.arguments,
+                                       1, depth, head->size()))
+          return {};
+        type.defaulted = type.arguments.size() - written;
+      }
     } else if (token.is("::")) {
       if (type.parameter || !type.arguments.empty())
         return {};
@@ -389,8 +492,10 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
     } else if (auto param = match.parameter(token)) {
       if (!type.name.empty() || (!param->type && outer))
         return {};
-      if (param->template_params)
+      if (param->template_params) {
         head = &*param->template_params;
+        formal = param;
+      }
       type.parameter = true;
       type.name = token.text;
       if (param->pack)
@@ -524,6 +629,17 @@ bool deduce(const Pattern &parameter, Pattern argument,
     return false;
   auto fixed = parameter.arguments.size() - size_t(parameter.trailing_pack);
   auto supplied = argument.arguments.size() - size_t(argument.trailing_pack);
+  // A template template parameter can expose only a prefix of the
+  // arguments. An invented fixed-arity head can supply that prefix,
+  // whereas a variadic head cannot establish a longer fixed list.
+  // For a concrete template, only discard actual default arguments.
+  if (parameter.name == "<>" && !parameter.trailing_pack &&
+      parameter.arguments.front().parameter && fixed < supplied &&
+      !argument.trailing_pack &&
+      (argument.fixed_head || supplied - fixed <= argument.defaulted)) {
+    argument.arguments.resize(fixed);
+    supplied = fixed;
+  }
   // [temp.deduct.type] A fixed parameter cannot consume the invented
   // pack of the transformed argument, even when the eventual call has
   // exactly the right arity. Each pack element has an independent type.
@@ -710,8 +826,29 @@ struct Arguments {
   bool pack = !def.pattern.empty() && !def.pattern.back().empty() &&
               def.pattern.back().back().is("...");
   size_t fixed = def.pattern.size() - size_t(pack);
+  vector<Pattern> completed;
+
+  bool complete(Parser &parser, const Template &primary) {
+    if (pack || fixed >= primary.params.size())
+      return true;
+    vector<Pattern> items;
+    for (size_t i = 0; i < fixed; ++i) {
+      auto item = at(parser, i);
+      if (!item)
+        return false;
+      items.push_back(std::move(*item));
+    }
+    if (!complete_arguments(parser, primary, items, 0, 0,
+                            primary.params.size()))
+      return false;
+    fixed = items.size();
+    completed = std::move(items);
+    return true;
+  }
 
   std::optional<Pattern> at(Parser &parser, size_t i) const {
+    if (!completed.empty())
+      return completed[i];
     auto tokens = def.pattern[std::min(i, fixed)];
     if (i >= fixed)
       tokens.pop_back();
@@ -733,7 +870,8 @@ struct Arguments {
   }
 };
 
-std::optional<bool> accepts(Parser &parser, Arguments p, Arguments a) {
+std::optional<bool> accepts(Parser &parser, const Arguments &p,
+                            const Arguments &a) {
   // [temp.deduct.type] An expansion in A cannot fill a fixed slot in P.
   // An extra expansion in A without a corresponding parameter is ignored.
   if (p.fixed > a.fixed || (!p.pack && p.fixed < a.fixed))
@@ -753,12 +891,10 @@ std::optional<bool> accepts(Parser &parser, Arguments p, Arguments a) {
 } // namespace
 
 std::optional<std::partial_ordering>
-order_specializations(Parser &parser, const Template &first,
-                      const Template &second) {
+order_specializations(Parser &parser, const Template &primary,
+                      const Template &first, const Template &second) {
   Arguments a{first}, b{second};
-  // Missing default arguments would have to be substituted in the
-  // primary's environment before the transformed ids are comparable.
-  if (!a.pack && !b.pack && a.fixed != b.fixed)
+  if (!a.complete(parser, primary) || !b.complete(parser, primary))
     return {};
   auto left = accepts(parser, b, a), right = accepts(parser, a, b);
   if (!left || !right)

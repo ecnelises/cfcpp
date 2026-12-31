@@ -2564,7 +2564,40 @@ bool Parser::merge_redeclaration(Template &def,
   if (def.record || def.alias || (def.variable && !def.is_concept))
     check_defaults(def, loc);
   if ((def.record || variable) && def.partial) {
+    // [temp.spec.partial.general] Repeating the primary's parameters
+    // in order can specialize it only through stronger constraints.
+    // A missing defaulted argument, a narrower parameter type or a
+    // different pack structure can itself restrict the specialization.
+    auto repeats_primary = [&](const Template &primary) {
+      if (def.params.empty() || def.pattern.size() != def.params.size() ||
+          def.params.size() != primary.params.size())
+        return false;
+      for (size_t i = 0; i < def.params.size(); ++i) {
+        const auto &param = def.params[i];
+        auto arg = def.pattern[i];
+        if (param.pack) {
+          if (arg.empty() || !arg.back().is("..."))
+            return false;
+          arg.pop_back();
+        }
+        if (param.type && arg.size() > 1 && arg.back().is(">"))
+          TemplateMatch{*this, def}.expand_alias(arg);
+        if (arg.size() != 1 || !arg.front().is(param.name))
+          return false;
+      }
+      auto left = enclosing_parameters(primary),
+           right = enclosing_parameters(def);
+      return equivalent(primary.params, def.params, left, right, 0, this,
+                        &primary, &def);
+    };
     for (auto previous : declarations) {
+      if (!previous->partial && previous->kind() == def.kind() &&
+          (previous->name == def.name || same_global_template(*previous)) &&
+          repeats_primary(*previous) && !more_constrained(def, *previous))
+        diagnostic(loc,
+                   "partial specialization of '" + def.name +
+                       "' is not more specialized than the primary template",
+                   "E.template.specialization");
       if (def.record && previous->record && !previous->partial &&
           (class_template_key(*previous) == "union") !=
               (class_template_key(def) == "union"))

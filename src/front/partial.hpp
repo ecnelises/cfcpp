@@ -66,8 +66,8 @@ bool constraint_parameters(Parser &parser, const Template &first,
 // represented by the structural comparison. Unordered means that deduction
 // actually failed in both directions.
 std::optional<std::partial_ordering>
-order_specializations(Parser &parser, const Template &first,
-                      const Template &second);
+order_specializations(Parser &parser, const Template &primary,
+                      const Template &first, const Template &second);
 std::optional<std::partial_ordering>
 order_call_templates(Parser &parser, const Template &first,
                      const Template &second, size_t arguments,
