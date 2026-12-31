@@ -253,7 +253,7 @@ Ty Parser::enclosed_type(bool cast) {
            next.is("[:");
   };
   try {
-    auto type = type_id();
+    auto type = type_id(false, SpecifierUse::Operand);
     if (is(")") && (!cast || cast_operand())) {
       annotations = std::move(prefix);
       return type;
@@ -916,7 +916,7 @@ Expr Parser::primary() {
   if (type_start()) {
     auto begin = pos;
     Spec spec;
-    auto type = specifiers(spec);
+    auto type = specifiers(spec, SpecifierUse::Operand);
     CastTarget cast(fixed_type_tokens(begin, pos));
     if (type->k == K::Auto) {
       // [dcl.type.auto.deduct] Both forms deduce from one expression.

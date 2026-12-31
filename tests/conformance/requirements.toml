@@ -9675,3 +9675,36 @@ claim = "Recognize explicitly disambiguated dependent member templates in parame
 support = "partial"
 positive = ["templates/qualified-prefix-parameter", "templates/qualified-prefix-lambda", "templates/qualified-prefix-requires", "templates/qualified-prefix-field", "templates/qualified-prefix-default", "templates/qualified-prefix-trailing", "templates/qualified-prefix-allocation", "templates/qualified-prefix-return", "templates/qualified-prefix-static-cast", "templates/qualified-prefix-local-alias", "templates/qualified-prefix-nested-parameter", "templates/qualified-prefix-nested-lambda"]
 boundary = ["templates/qualified-prefix-dependent-local", "templates/qualified-prefix-dependent-nested", "templates/qualified-prefix-free", "templates/qualified-prefix-argument", "templates/qualified-prefix-dependent-sizeof"]
+
+[dependent-terminal-template-context]
+clause = "temp.names"
+claim = "Distinguish dependent terminal template-ids in type-only contexts from intermediate qualifiers across the C++20 and C++23 grammar change."
+support = "partial"
+positive = ["templates/dependent-prefix-explicit-field", "templates/dependent-prefix-explicit-alias", "templates/dependent-prefix-explicit-nested", "templates/dependent-prefix-explicit-cast", "templates/dependent-prefix-explicit-decl", "templates/dependent-prefix-explicit-localalias", "templates/dependent-prefix-explicit-def", "templates/dependent-prefix-explicit-trailing", "templates/dependent-prefix-explicit-member", "templates/dependent-prefix-explicit-newexpr", "templates/dependent-prefix-explicit-lambda", "templates/dependent-prefix-explicit-requires"]
+negative = ["diagnostics/dependent-prefix-intermediate-field", "diagnostics/dependent-prefix-intermediate-alias", "diagnostics/dependent-prefix-intermediate-cast", "diagnostics/dependent-prefix-intermediate-trailing", "diagnostics/dependent-prefix-intermediate-member", "diagnostics/dependent-prefix-intermediate-newexpr"]
+boundary = ["templates/dependent-prefix-nested-field", "templates/dependent-prefix-nested-alias", "templates/dependent-prefix-nested-cast", "templates/dependent-prefix-nested-trailing", "templates/dependent-prefix-nested-member", "templates/dependent-prefix-nested-newexpr"]
+difference = ["diagnostics/dependent-prefix-terminal-field", "diagnostics/dependent-prefix-terminal-alias", "diagnostics/dependent-prefix-terminal-nested", "diagnostics/dependent-prefix-terminal-cast", "diagnostics/dependent-prefix-terminal-decl", "diagnostics/dependent-prefix-terminal-localalias", "diagnostics/dependent-prefix-terminal-def", "diagnostics/dependent-prefix-terminal-trailing", "diagnostics/dependent-prefix-terminal-member", "diagnostics/dependent-prefix-terminal-newexpr", "diagnostics/dependent-prefix-terminal-lambda", "diagnostics/dependent-prefix-terminal-requires"]
+
+[dependent-ambiguous-typename]
+clause = "temp.res"
+claim = "Require typename in dependent type uses that can be expressions, including block declarations, explicit arguments and unqualified function template parameters."
+support = "partial"
+positive = ["templates/dependent-prefix-typename-local", "templates/dependent-prefix-typename-sizeof", "templates/dependent-prefix-typename-free", "templates/dependent-prefix-typename-fnmember", "templates/dependent-prefix-typename-wrap"]
+negative = ["diagnostics/dependent-prefix-untyped-local", "diagnostics/dependent-prefix-unnamed-local", "diagnostics/dependent-prefix-untyped-path-local", "diagnostics/dependent-prefix-untyped-sizeof", "diagnostics/dependent-prefix-unnamed-sizeof", "diagnostics/dependent-prefix-untyped-path-sizeof", "diagnostics/dependent-prefix-untyped-free", "diagnostics/dependent-prefix-unnamed-free", "diagnostics/dependent-prefix-untyped-path-free", "diagnostics/dependent-prefix-untyped-fnmember", "diagnostics/dependent-prefix-unnamed-fnmember", "diagnostics/dependent-prefix-untyped-path-fnmember", "diagnostics/dependent-prefix-untyped-wrap", "diagnostics/dependent-prefix-unnamed-wrap", "diagnostics/dependent-prefix-untyped-path-wrap"]
+boundary = ["templates/dependent-prefix-simple-local", "templates/dependent-prefix-typed-path-local", "templates/dependent-prefix-simple-sizeof", "templates/dependent-prefix-typed-path-sizeof", "templates/dependent-prefix-simple-free", "templates/dependent-prefix-typed-path-free", "templates/dependent-prefix-simple-fnmember", "templates/dependent-prefix-typed-path-fnmember", "templates/dependent-prefix-simple-wrap", "templates/dependent-prefix-typed-path-wrap"]
+
+[dependent-qualifier-origin]
+clause = "temp.dep.type"
+claim = "Preserve the written dependence of qualifiers through substitution, nested classes and alias chains while respecting a nearer independent alias."
+support = "partial"
+positive = ["templates/dependent-prefix-alias-typed-direct", "templates/dependent-prefix-alias-typed-chain", "templates/dependent-prefix-alias-typed-td", "templates/dependent-prefix-alias-typed-nested", "templates/dependent-prefix-namespace-qualified", "templates/dependent-prefix-sibling-explicit", "templates/dependent-prefix-sibling-nested-explicit", "templates/dependent-prefix-enclosing-typed"]
+negative = ["diagnostics/dependent-prefix-alias-direct", "diagnostics/dependent-prefix-alias-untyped-direct", "diagnostics/dependent-prefix-alias-chain", "diagnostics/dependent-prefix-alias-untyped-chain", "diagnostics/dependent-prefix-alias-td", "diagnostics/dependent-prefix-alias-untyped-td", "diagnostics/dependent-prefix-alias-nested", "diagnostics/dependent-prefix-alias-untyped-nested", "diagnostics/dependent-prefix-namespace-dependent", "diagnostics/dependent-prefix-global-dependent", "diagnostics/dependent-prefix-namespace-intermediate", "diagnostics/dependent-prefix-sibling-typename", "diagnostics/dependent-prefix-sibling-nested", "diagnostics/dependent-prefix-enclosing-alias"]
+boundary = ["templates/dependent-prefix-alias-fixed", "templates/dependent-prefix-typedef-fixed", "templates/dependent-prefix-alias-shadow", "templates/dependent-prefix-namespace-fixed", "templates/dependent-prefix-independent-local", "templates/dependent-prefix-current-local", "templates/dependent-prefix-current-field"]
+
+[dependent-expression-or-cast]
+clause = "temp.res"
+claim = "Resolve the terminal name of a dependent qualified-id before issuing type disambiguation diagnostics during substitution and requirement checking."
+support = "partial"
+positive = ["templates/dependent-prefix-static-call", "templates/dependent-prefix-static-value", "templates/dependent-prefix-static-template", "templates/dependent-prefix-type-functional"]
+negative = ["diagnostics/dependent-prefix-argument-delimiter"]
+boundary = ["templates/dependent-prefix-absent-call", "templates/dependent-prefix-absent-type", "templates/dependent-prefix-absent-value", "templates/dependent-prefix-absent-specialization", "templates/dependent-prefix-absent-parameter", "templates/dependent-prefix-absent-template", "templates/dependent-prefix-return-call", "templates/dependent-prefix-return-value", "templates/dependent-prefix-constrained-call", "templates/dependent-prefix-type-value", "templates/dependent-prefix-type-ctor"]

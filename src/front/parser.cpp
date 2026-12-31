@@ -669,6 +669,56 @@ bool Parser::destructor_name(Ty target, Record *receiver, const Token &id,
   }
   return matches(id.text);
 }
+// [temp.dep.type] Substitution can turn a dependent qualifier into the
+// enclosing class itself. Keep track of how the qualifier was written.
+bool Parser::dependent_qualifier(size_t first, size_t last, Ty type,
+                                 bool unqualified_name) const {
+  if (unqualified_name && !fixed_type_tokens(first, first + 1))
+    return true;
+  if (!type->object())
+    return false;
+  auto target = type->record;
+  auto enclosing = [&](const Record *record) {
+    for (auto r = owner; r; r = r->enclosing)
+      if (r == record)
+        return true;
+    return false;
+  };
+  if (last > first + 1)
+    return !enclosing(target) && !fixed_type_tokens(first, last);
+  if (!unqualified_name || !owner)
+    return false;
+  auto &name = tokens[first].text;
+  // A class alias can refer to a template parameter, including through
+  // a preceding alias in this class or one of its enclosing classes.
+  for (auto it = scopes.rbegin(); it != scopes.rend(); ++it)
+    if (it->names.contains(name))
+      return false;
+  auto alias = name;
+  for (auto r = owner; r; r = r->enclosing) {
+    auto it = ctx.declarations.member_patterns.find(r);
+    if (it == ctx.declarations.member_patterns.end())
+      continue;
+    for (auto p = it->second.rbegin(); p != it->second.rend(); ++p) {
+      if (p->variable || p->name != alias)
+        continue;
+      if (std::ranges::any_of(p->type, &Token::template_parameter))
+        return true;
+      if (p->type.size() != 1)
+        return false;
+      alias = p->type.front().text;
+    }
+  }
+  // A sibling class of a class template depends on its specialization
+  // and is outside the chain of current instantiations.
+  if (!enclosing(target) && target->enclosing && enclosing(target->enclosing) &&
+      unqualified(target->name) == name)
+    for (auto r = target->enclosing; r; r = r->enclosing)
+      if (r->primary_template)
+        return true;
+  return false;
+}
+
 string Parser::qualified_id(bool ops, Record *object, MemberId *member,
                             Qualifier *qualifier, size_t stop, string prefix,
                             IdContext use) {
@@ -681,6 +731,9 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
   bool check_qualifier = friend_class || use != IdContext::Declarator;
   string name;
   Ty context = nullptr;
+  bool checking_type = use == IdContext::Type || use == IdContext::Typename;
+  bool dependent_scope = false;
+  const size_t start = pos;
   // Each :: starts a new component. Only the final disambiguator
   // applies to the name consumed by member().
   auto template_prefix = [&] {
@@ -769,6 +822,7 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
       member->prefix = name;
     if (ops && take("~"))
       name += "~";
+    auto component = pos;
     auto part = identifier();
     if (member && member->template_keyword && is("::"))
       diagnostic(part.loc, "expected a template-id before '::'", "E.template");
@@ -791,7 +845,16 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
     // Looking up its spelling again could hide a substituted base whose
     // declaration follows the definition of the template.
     Ty type = found && name == "::" + found->name ? found->type : nullptr;
-    if (is("<") && followed_by_scope()) {
+    bool scope_id = is("<") && followed_by_scope();
+    if (scope_id) {
+      // A nested-name-specifier does not have the type-only exemption
+      // for terminal names in [temp.names].
+      if (dependent_scope && !(member && member->template_keyword) &&
+          !(ctx.opt.dialect.year == 20 && use == IdContext::Typename))
+        diagnostic(part.loc,
+                   "use 'template' before dependent template name '" +
+                       part.text + "'",
+                   "E.template.prefix");
       if (check_qualifier)
         require_type_access(name, part.loc, true);
       type = template_type(name, part.loc);
@@ -799,8 +862,11 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
       name = (type->object() || type->k == K::Enum) ? anchor(type->plain->name)
                                                     : type->plain->name;
     }
-    if (pos == stop || (is("::") && is("*", 1)) || !take("::"))
+    if (pos == stop || (is("::") && is("*", 1)) || !take("::")) {
+      if (member)
+        member->dependent_qualifier = dependent_scope;
       break;
+    }
     // Preserve both the written name (for inherited constructors) and
     // the resolved class. Repeating namespace lookup for a substituted
     // type would hide classes declared after the template definition.
@@ -811,6 +877,9 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
         require_type_access(name, part.loc);
       type = resolve_qualifier(name, part.loc);
     }
+    if (checking_type && !dependent_scope && type)
+      dependent_scope =
+          dependent_qualifier(component, pos - 1, type, component == start);
     context = type;
     if (qualifier)
       *qualifier = {part.text, type};

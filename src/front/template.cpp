@@ -103,9 +103,11 @@ Ty Template::placeholder(TypeSystem &types) {
   return template_name;
 }
 
-Ty Parser::template_argument(const TemplateParam &param) {
+Ty Parser::template_argument(const TemplateParam &param,
+                             bool default_argument) {
   if (!param.template_params)
-    return type_id(true);
+    return type_id(true, default_argument ? SpecifierUse::Type
+                                          : SpecifierUse::Operand);
   if (is("[:") || (is("template") && is("[:", 1))) {
     auto saved = pos;
     auto loc = peek().loc;
@@ -3610,8 +3612,9 @@ string Parser::bind(const Template &def, TemplateArguments args,
     if (param.type) {
       Ty type = i >= explicit_count && deduced.contains(param.name)
                     ? deduced.at(param.name)
-                : !value.done() ? value.template_argument(param)
-                                : nullptr;
+                : !value.done()
+                    ? value.template_argument(param, i >= explicit_count)
+                    : nullptr;
       if (!deduction.accepts(param, type, scopes.back()) ||
           ((i < explicit_count || param.template_params) && !value.done()))
         return {};

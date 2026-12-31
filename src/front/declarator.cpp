@@ -195,6 +195,10 @@ void Parser::windows_declspec(Spec &spec, bool class_head, bool dependent) {
 Ty Parser::specifiers(Spec &spec, SpecifierUse use, bool name_only,
                       LookupKind kind) {
   Depth guard(*this);
+  bool ambiguous =
+      use == SpecifierUse::BlockDeclaration || use == SpecifierUse::Operand;
+  if (use == SpecifierUse::BlockDeclaration)
+    use = SpecifierUse::Declaration;
   bool c = false, v = false, u = false, sg = false, us = false;
   bool sized = false;
   int longs = 0, shorts = 0;
@@ -352,13 +356,14 @@ Ty Parser::specifiers(Spec &spec, SpecifierUse use, bool name_only,
       ++pos;
       continue;
     }
-    take("typename");
+    bool explicit_type = take("typename");
     auto where = peek().loc;
     if (is("[:") && !followed_by_scope()) {
       t = splice_type();
       continue;
     }
     string name;
+    MemberId component;
     size_t first = pos;
     if (is("template") && is("[:", 1)) {
       ++pos;
@@ -376,8 +381,8 @@ Ty Parser::specifiers(Spec &spec, SpecifierUse use, bool name_only,
     } else {
       if (!peek().id() && !is("::") && !is("[:"))
         error("expected a type");
-      MemberId component;
-      name = qualified_id(false, nullptr, &component);
+      auto context = explicit_type ? IdContext::Typename : IdContext::Type;
+      name = qualified_id(false, nullptr, &component, nullptr, 0, {}, context);
       if (component.template_keyword && !is("<") &&
           type_templates(name, where, kind).empty())
         diagnostic(where, "'template' requires a class or alias template",
@@ -406,6 +411,20 @@ Ty Parser::specifiers(Spec &spec, SpecifierUse use, bool name_only,
         t = candidates.front()->placeholder(ty);
     if (!t)
       diagnostic(where, "unknown type '" + name + "'", "E.lookup.type");
+    // An expression can start with the same qualified-id as a cast.
+    // Resolve its terminal name before diagnosing missing disambiguators
+    // so failed lookup can still participate in substitution failure.
+    if (component.dependent_qualifier && !explicit_type) {
+      if (as_template && !component.template_keyword &&
+          (ambiguous || ctx.opt.dialect.year == 20))
+        diagnostic(where,
+                   "use 'template' before dependent template name '" +
+                       unqualified(name) + "'",
+                   "E.template.prefix");
+      if (ambiguous)
+        diagnostic(where, "use 'typename' before dependent type name",
+                   "E.template.typename");
+    }
   }
   if (!t)
     t = ty[K::Int];
@@ -486,7 +505,7 @@ Ty Parser::type_id(bool name_only, SpecifierUse use) {
     complete_class(type, loc);
   return type;
 }
-Vars Parser::parameters(bool &variadic) {
+Vars Parser::parameters(bool &variadic, bool type_only) {
   Vars params;
   if (take(")"))
     return params;
@@ -514,7 +533,8 @@ Vars Parser::parameters(bool &variadic) {
         diagnostic(start, "an explicit object parameter must be first",
                    "E.object.position");
     }
-    Ty base = specifiers(spec, SpecifierUse::Type, true);
+    Ty base = specifiers(
+        spec, type_only ? SpecifierUse::Type : SpecifierUse::Operand, true);
     if (base->plain == ty.decltype_auto)
       diagnostic(start, "decltype(auto) cannot declare a function parameter",
                  "E.template.placeholder");
@@ -891,7 +911,8 @@ Declarator Parser::declarator(Ty base, bool parameter, bool abstract,
     if (abstract || (is(")") && !tokens[pos - 1].pack_initializer) ||
         is("...") || parameter_clause()) {
       d.function = true;
-      d.params = parameters(d.variadic);
+      d.params = parameters(d.variadic,
+                            owner || friend_class || d.name.contains("::"));
       d.vector_call = std::exchange(vector_call, false);
       if (d.vector_call && d.variadic)
         diagnostic(d.loc, "__vectorcall requires a fixed parameter list",

@@ -414,6 +414,12 @@ struct ParameterNames {
                                dots ? &expanded : nullptr, false, &scope);
       if (!type || (dots && expanded.empty()))
         return false;
+      // An unqualified free function's parameter is not a type-only
+      // context. Let the ordinary parser resolve ambiguous qualifiers.
+      if (form == ParameterForm::FreeTemplate && !type->member_path.empty() &&
+          std::ranges::none_of(type_tokens,
+                               [](const Token &t) { return t.is("typename"); }))
+        return false;
       if (parts.size() == 1 && !object && !dots && name.empty() &&
           end == part.size() && TemplateMatch::fixed_void(ctx, *type))
         return true;

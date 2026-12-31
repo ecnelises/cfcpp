@@ -9,7 +9,9 @@ size_t gnu_packed(std::span<const Token> tokens);
 // Attributes on a simple-declaration apply to each declarator. Keep
 // their sites until the declaration kind and storage are known.
 enum class DeclTarget { Other, Record, Function, Field, Automatic, Global };
-enum class SpecifierUse { Type, Declaration, Alias };
+// A block declaration permits storage-class specifiers like an outer
+// declaration, but it is not a type-only context for a dependent name.
+enum class SpecifierUse { Type, Declaration, Alias, BlockDeclaration, Operand };
 struct DeclarationAttributes {
   struct Format {
     Loc loc;
@@ -350,8 +352,11 @@ class Parser {
     Ty destructor = nullptr;
     string prefix;
     bool template_keyword = false;
+    bool dependent_qualifier = false;
   };
-  enum class IdContext { Ordinary, Declarator };
+  enum class IdContext { Ordinary, Declarator, Type, Typename };
+  bool dependent_qualifier(size_t first, size_t last, Ty type,
+                           bool unqualified_name) const;
   string qualified_id(bool allow_operator = false, Record *object = nullptr,
                       MemberId *member = nullptr,
                       Qualifier *qualifier = nullptr, size_t stop = 0,
@@ -451,7 +456,7 @@ class Parser {
   Declarator declarator(Ty base, bool parameter = false, bool abstract = false,
                         DeclaratorUse use = DeclaratorUse::Ordinary);
   bool parameter_clause(const Template *head = nullptr);
-  Vars parameters(bool &variadic);
+  Vars parameters(bool &variadic, bool type_only = true);
   Ty record(SpecifierUse use);
   Spec member_specifiers();
   void conversion_declaration(Spec spec, size_t start);
@@ -628,7 +633,8 @@ class Parser {
   Expr lambda_pointer(Expr e, Ty dest);
   void template_parameters(Template &def,
                            std::span<const TemplateParam> outer = {});
-  Ty template_argument(const TemplateParam &param);
+  Ty template_argument(const TemplateParam &param,
+                       bool default_argument = false);
   std::unique_ptr<Parser> parameter_arguments(const string &name,
                                               vector<Tokens> &args,
                                               const Loc &loc) const;
