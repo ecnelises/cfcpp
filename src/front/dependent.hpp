@@ -448,27 +448,28 @@ struct DependentValue {
     Json json() const;
     DependentType pattern(Context &ctx, const Loc &loc) const;
   };
-  // A concept can be a declaration in the owning module or a slot
-  // in the enclosing template head. Keep those namespaces separate.
-  struct ConceptRef {
+  // Bind an expression template-id to its provider's declaration.
+  // A concept parameter is relative to the enclosing head instead.
+  struct ValueTemplateRef {
     string name;
     std::optional<size_t> parameter;
+    TemplateKind kind = TemplateKind::Concept;
     bool empty() const { return name.empty() && !parameter; }
   };
-  struct ConceptArg {
+  struct TemplateOperand {
     std::optional<LocalType> type;
     ValuePattern expression;
     bool is_decltype = false;
-    ConceptRef concept_ref;
+    ValueTemplateRef concept_ref;
     // Each ellipsis owns the unexpanded packs used by this argument.
     PackExpansion expansion;
     TypePattern pattern;
     Json json() const;
   };
   // An explicit empty list still excludes non-template overloads.
-  std::optional<vector<ConceptArg>> callee_template_args;
-  ConceptRef concept_ref;
-  vector<ConceptArg> concept_args;
+  std::optional<vector<TemplateOperand>> callee_template_args;
+  ValueTemplateRef value_template;
+  vector<TemplateOperand> value_arguments;
   struct LocalParameter {
     string name;
     Loc loc;
@@ -501,8 +502,8 @@ struct DependentValue {
     LocalType type;
     TypePattern type_pattern;
     bool is_noexcept = false;
-    ConceptRef return_concept;
-    vector<ConceptArg> return_concept_args;
+    ValueTemplateRef return_concept;
+    vector<TemplateOperand> return_concept_args;
   };
   vector<LocalParameter> req_params;
   vector<Requirement> requirements;
@@ -554,10 +555,13 @@ struct DependentValue {
                                  const Loc &loc, string &resolved_rel);
   bool bind_call(Context &ctx, const Template &def, string_view mod_prefix,
                  const string &spelling);
+  static bool resolve_value_name(Parser &parser, const string &spelling,
+                                 const Loc &loc, string &name);
   static std::span<const TemplateParam>
-  lookup_concept(Context &ctx, const Template &def, string_view mod_prefix,
-                 const string &spelling, ConceptRef &resolved, size_t arity,
-                 PackExpansion *expansion);
+  lookup_value_template(Context &ctx, const Template &def,
+                        string_view mod_prefix, const string &spelling,
+                        ValueTemplateRef &resolved, size_t arity,
+                        PackExpansion *expansion, bool allow_variable = false);
   static Expr parse_float(Context &ctx, const Token &token);
   static ValuePattern parse(Context &ctx, const Template &def,
                             std::span<const Token> tokens,
@@ -612,8 +616,8 @@ struct ValueSubstitution {
       const PackExpansion &packs, const Loc &where,
       const std::function<Result<void>(const ValueSubstitution &)> &emit) const;
   Result<void> expand(const DependentValue &node, Args &out) const;
-  Result<void> expand(const DependentValue::ConceptArg &arg, const Loc &where,
-                      const Parser &access,
+  Result<void> expand(const DependentValue::TemplateOperand &arg,
+                      const Loc &where, const Parser &access,
                       vector<TemplateArgument> &out) const;
   Expr initializer(const DependentValue &node) const;
   DelayedBody defer(ValuePattern value, int depth) const;

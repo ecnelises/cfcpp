@@ -929,7 +929,7 @@ std::shared_ptr<DependentValue> PatternReader::value(
   };
   auto read_concept = [&](const Json &name, const Json &index,
                           bool spread = false) {
-    DependentValue::ConceptRef ref;
+    DependentValue::ValueTemplateRef ref;
     if (!index.null()) {
       auto i = index.integer();
       require(name.null() && i >= 0 && size_t(i) < visible.size() &&
@@ -1030,12 +1030,13 @@ std::shared_ptr<DependentValue> PatternReader::value(
       }
       return use;
     };
-    auto read_argument = [&](const Json &arg,
-                             bool allow_concept) -> DependentValue::ConceptArg {
+    auto read_argument =
+        [&](const Json &arg,
+            bool allow_concept) -> DependentValue::TemplateOperand {
       auto &kind = arg.at("kind").str();
       if (kind == "concept") {
         require(allow_concept && dialect.year >= 26);
-        DependentValue::ConceptArg result;
+        DependentValue::TemplateOperand result;
         bool spread = !arg.get("expand").null();
         if (spread)
           require(arg.at("expand").boolean());
@@ -1047,7 +1048,7 @@ std::shared_ptr<DependentValue> PatternReader::value(
       }
       require(arg.get("expand").null());
       if (kind == "type-pattern") {
-        DependentValue::ConceptArg result;
+        DependentValue::TemplateOperand result;
         result.pattern = read_pattern(arg, allow_concept, true);
         return result;
       }
@@ -1083,8 +1084,8 @@ std::shared_ptr<DependentValue> PatternReader::value(
       a.expansion = std::move(use);
       return a;
     };
-    auto read_concept_arguments = [&](const Json &row, const auto &ref,
-                                      auto &out, size_t implicit) {
+    auto read_value_arguments = [&](const Json &row, const auto &ref, auto &out,
+                                    size_t implicit) {
       const Json::Array empty;
       const auto &args = implicit && row.null() ? empty : row.array();
       require(args.size() <= 16);
@@ -1105,7 +1106,7 @@ std::shared_ptr<DependentValue> PatternReader::value(
           auto &slot =
               (*head)[std::min(implicit + out.size(), head->size() - 1)];
           require((a.expansion.empty() || slot.is_pack) &&
-                  ModuleDeclarations::matches_concept_argument(
+                  ModuleDeclarations::matches_template_argument(
                       a, slot.is_type(), slot.template_kind));
         }
         out.push_back(std::move(a));
@@ -1416,19 +1417,29 @@ std::shared_ptr<DependentValue> PatternReader::value(
               !rrow.get("concept_parameter").null()) {
             req.return_concept = read_concept(rrow.get("concept"),
                                               rrow.get("concept_parameter"));
-            read_concept_arguments(rrow.get("concept_args"), req.return_concept,
-                                   req.return_concept_args, 1);
+            read_value_arguments(rrow.get("concept_args"), req.return_concept,
+                                 req.return_concept_args, 1);
           } else
             require(rrow.get("concept_args").null());
         }
         node->requirements.push_back(std::move(req));
       }
       cur_mp = saved_mp;
-    } else if (kind == "concept-id") {
-      node->op = "concept";
-      node->concept_ref = read_concept(part.get("name"), part.get("parameter"));
-      read_concept_arguments(part.at("arguments"), node->concept_ref,
-                             node->concept_args, 0);
+    } else if (kind == "concept-id" || kind == "variable-template-id") {
+      node->op = "template-id";
+      if (kind == "variable-template-id") {
+        // A named variable template must resolve to a previously declared
+        // primary in this module. It cannot alias a concept parameter.
+        require(part.get("parameter").null());
+        node->value_template.kind = TemplateKind::Variable;
+        node->value_template.name = part.at("name").str();
+        qualified_identifier(node->value_template.name, dialect);
+      } else {
+        node->value_template =
+            read_concept(part.get("name"), part.get("parameter"));
+      }
+      read_value_arguments(part.at("arguments"), node->value_template,
+                           node->value_arguments, 0);
     } else if (kind == "type-member") {
       node->op = "::";
       if (part.get("index").null()) {
@@ -2106,8 +2117,8 @@ Json DependentValue::type_image(const TypePattern &use) {
 
 // A template name and an application of that template both have a
 // type pattern. Only the former satisfies a template template parameter.
-bool ModuleDeclarations::matches_concept_argument(
-    const DependentValue::ConceptArg &arg, bool type,
+bool ModuleDeclarations::matches_template_argument(
+    const DependentValue::TemplateOperand &arg, bool type,
     std::optional<TemplateKind> kind) {
   if (!arg.concept_ref.empty())
     return kind == TemplateKind::Concept;
@@ -2116,7 +2127,7 @@ bool ModuleDeclarations::matches_concept_argument(
   return !kind && type == (!arg.expression || arg.is_decltype);
 }
 
-Json DependentValue::ConceptArg::json() const {
+Json DependentValue::TemplateOperand::json() const {
   if (concept_ref.parameter) {
     Json result{{"kind", "concept"},
                 {"parameter", int64_t(*concept_ref.parameter)}};

@@ -123,9 +123,10 @@ Result<void> ValueSubstitution::expand(const DependentValue &node,
       });
 }
 
-Result<void> ValueSubstitution::expand(const DependentValue::ConceptArg &arg,
-                                       const Loc &where, const Parser &access,
-                                       vector<TemplateArgument> &out) const {
+Result<void>
+ValueSubstitution::expand(const DependentValue::TemplateOperand &arg,
+                          const Loc &where, const Parser &access,
+                          vector<TemplateArgument> &out) const {
   std::optional<DependentType> local;
   if (arg.type)
     local = arg.type->pattern(ctx, where);

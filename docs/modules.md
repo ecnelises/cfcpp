@@ -499,7 +499,7 @@ non-template overloads, and braced aggregate returns. Partial class
 and variable template specializations (with pointer, array-bound,
 repeated-parameter, and constrained patterns), and `static_cast`,
 single-token scalar/template-parameter functional casts, dependent
-`T::member` static constants and enumerators, concept-id expressions,
+`T::member` static constants and enumerators, concept-ids, variable template-ids,
 module-local function template calls (deduced and with explicit template
 arguments) and overloaded free functions, member access (`.`), arrow
 (`->`), subscript (`[]`), postfix member calls, and unary `*`/`&` in
@@ -749,6 +749,25 @@ cover both edits through a re-export, switching modes and a failed update.
 Changing a hidden alias default can also change an instantiation in
 another module. The builder tracks that dependency even if the export
 index is unchanged.
+
+### Variable template applications
+
+A [variable template-id](../tests/conformance/cases/modules/semantic-value-id.cpp)
+in an exported definition records a reference to the provider declaration
+and a list of type, value or template arguments. The importer checks the
+declaration kind, parameter positions and arity. Substitution expands
+[packs](../tests/conformance/cases/modules/semantic-value-expansion.cpp)
+and uses the usual default argument, specialization selection and variable
+instantiation paths. A use can appear in a constant initializer, a
+function body, a class member or a [constraint](../tests/conformance/cases/modules/semantic-value-predicate.cpp).
+
+[Qualified names and namespace aliases](../tests/conformance/cases/modules/semantic-value-visibility.cpp)
+bind in the defining scope. An importer can instantiate the exported
+function while the underlying variable template remains hidden. The
+[re-export fixture](../tests/conformance/cases/modules/semantic-value-bridge.cpp)
+uses a second semantic interface. The tests remove the provider sources
+before compiling the client. Other dependent forms still need replay,
+including variable templates supplied through template parameters.
 
 ### Ordering imported constraints
 

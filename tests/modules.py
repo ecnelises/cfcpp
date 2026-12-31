@@ -5805,6 +5805,57 @@ int result() { Cell<int> c{42, nullptr}; Link p = &c; return p->value; }""")
                 self.diagnostic("E.module.image", *flags, "-fsyntax-only",
                                 "--module-file=bad.cfmi", user)
 
+        def test_semantic_variable_applications(self):
+            # Read the declaration image after removing every provider.
+            for year in (20, 23, 26):
+                flags = ("--target=vm", f"-std=c++{year}")
+                for suffix in ("id", "visibility", "expansion", "predicate", "bridge"):
+                    with self.subTest(year=year, client=suffix):
+                        name = "semantic_value_" + suffix
+                        user = "semantic-value-" + suffix + ".cpp"
+                        self.fixture(user)
+                        self.fixture(name + ".cppm")
+                        deps = ("--module-file=semantic_value_id.cfmi",) if suffix == "bridge" else ()
+                        self.invoke("", *flags, *deps, "--precompile", "--module-semantic-only",
+                                    name + ".cppm", "-o", name + ".cfmi")
+                        (self.path / (name + ".cppm")).unlink()
+                        units = json.loads((self.path / (name + ".cfmi")).read_text())["units"]
+                        self.assertTrue(all("declarations" in u and "tokens" not in u for u in units))
+                        self.assertIn('"variable-template-id"', json.dumps(units))
+                        use = (*flags, "--module-file=" + name + ".cfmi")
+                        self.check_result(*use, "-O2", user)
+                        error = {"visibility": ("private", "E.lookup.name"),
+                                 "predicate": ("reject", "E.overload.none"),
+                                 "id": ("missing", "E.template")}.get(suffix)
+                        if error:
+                            bad = "semantic-value-" + error[0] + ".cpp"
+                            self.fixture(bad)
+                            self.diagnostic(error[1], *use, "-fsyntax-only", bad)
+
+        def test_semantic_variable_image(self):
+            flags = ("--target=vm", "-std=c++20")
+            self.fixture("semantic_value_id.cppm")
+            self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                        "semantic_value_id.cppm", "-o", "app.cfmi")
+            (self.path / "semantic_value_id.cppm").unlink()
+            image = json.loads((self.path / "app.cfmi").read_text())
+            self.write("use.cpp", "import semantic_value_id;")
+            templates = image["units"][0]["declarations"]["templates"]
+            double_width = next(t for t in templates if t["name"] == "doubled")
+            use = double_width["variable"]["value"]["left"]
+            self.assertEqual((use["kind"], use["name"]), ("variable-template-id", "width"))
+            arg, = use["arguments"]
+            self.assertEqual(arg["kind"], "type-parameter")
+            for change in ({"kind": "concept-id"}, {"name": "missing"},
+                           {"name": "doubled"}, {"parameter": 0},
+                           {"arguments": []}, {"arguments": [arg, arg]},
+                           {"arguments": [arg, arg, arg]}):
+                with self.subTest(change=change):
+                    double_width["variable"]["value"]["left"] = {**use, **change}
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", *flags, "--module-file=bad.cfmi",
+                                    "-fsyntax-only", "use.cpp")
+
         def test_semantic_concept_id(self):
             flags = ("--target=vm", "-std=c++26")
             for name in ("semantic_concept_id.cppm",

@@ -10012,3 +10012,11 @@ support = "partial"
 positive = ["templates/alignment-declaration-block", "templates/alignment-declaration-capture", "templates/alignment-declaration-typename"]
 negative = ["diagnostics/alignment-declaration-scope", "diagnostics/alignment-declaration-name", "diagnostics/alignment-declaration-call", "diagnostics/alignment-declaration-initializer", "diagnostics/alignment-declaration-bound", "diagnostics/alignment-declaration-late"]
 boundary = ["templates/alignment-declaration-unused", "templates/alignment-declaration-deferred"]
+
+[module-variable-applications]
+clause = "module.interface"
+claim = "Bind variable template-ids to their provider, preserve their argument patterns across re-export and select defaults and specializations in the importer."
+support = "partial"
+positive = ["modules/semantic-value-id", "modules/semantic-value-predicate"]
+negative = ["modules/semantic-value-private", "modules/semantic-value-reject", "modules/semantic-value-missing"]
+boundary = ["modules/semantic-value-expansion", "modules/semantic-value-visibility", "modules/semantic-value-bridge"]

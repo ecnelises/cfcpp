@@ -2889,7 +2889,8 @@ void emit_canonical_value(Tokens &out, const Template &def,
     else if (rt.ref_or_ptr == K::RRef)
       out.push_back({Kind::Punct, "&&", l});
   };
-  auto emit_concept = [&](const DependentValue::ConceptRef &ref, const Loc &l) {
+  auto emit_value_template = [&](const DependentValue::ValueTemplateRef &ref,
+                                 const Loc &l) {
     if (ref.parameter) {
       emit_canonical_id(out, def.params[*ref.parameter].name, l, true);
       return;
@@ -2904,13 +2905,14 @@ void emit_canonical_value(Tokens &out, const Template &def,
     auto tokens = DependentValue::pattern_type(pattern).canonical_tokens(def);
     out.insert(out.end(), tokens.begin(), tokens.end());
   };
-  auto emit_argument = [&](const DependentValue::ConceptArg &a, const Loc &l) {
+  auto emit_argument = [&](const DependentValue::TemplateOperand &a,
+                           const Loc &l) {
     if (a.type)
       emit_type(def, *a.type, l);
     else if (a.pattern)
       emit_pattern(a.pattern);
     else if (!a.concept_ref.empty()) {
-      emit_concept(a.concept_ref, l);
+      emit_value_template(a.concept_ref, l);
     } else if (a.is_decltype) {
       emit_canonical_id(out, "decltype", l);
       out.push_back({Kind::Punct, "(", l});
@@ -3127,7 +3129,7 @@ void emit_canonical_value(Tokens &out, const Template &def,
           emit_canonical_id(out, "noexcept", req.loc);
         if (!req.return_concept.empty()) {
           out.push_back({Kind::Punct, "->", req.loc});
-          emit_concept(req.return_concept, req.loc);
+          emit_value_template(req.return_concept, req.loc);
           if (!req.return_concept_args.empty()) {
             out.push_back({Kind::Punct, "<", req.loc});
             for (size_t i = 0; i < req.return_concept_args.size(); ++i) {
@@ -3144,13 +3146,13 @@ void emit_canonical_value(Tokens &out, const Template &def,
       out.push_back({Kind::Punct, ";", req.loc});
     }
     out.push_back({Kind::Punct, "}", v.loc});
-  } else if (v.op == "concept" && !v.concept_ref.empty()) {
-    emit_concept(v.concept_ref, v.loc);
+  } else if (v.op == "template-id" && !v.value_template.empty()) {
+    emit_value_template(v.value_template, v.loc);
     out.push_back({Kind::Punct, "<", v.loc});
-    for (size_t i = 0; i < v.concept_args.size(); ++i) {
+    for (size_t i = 0; i < v.value_arguments.size(); ++i) {
       if (i)
         out.push_back({Kind::Punct, ",", v.loc});
-      emit_argument(v.concept_args[i], v.loc);
+      emit_argument(v.value_arguments[i], v.loc);
     }
     out.push_back({Kind::Punct, ">", v.loc});
   } else if (v.is_destruction()) {

@@ -395,15 +395,17 @@ Json DependentValue::json(bool field_initializer) const {
     result["kind"] = "requires";
     result["parameters"] = std::move(ps);
     result["requirements"] = std::move(rs);
-  } else if (op == "concept" && !concept_ref.empty()) {
+  } else if (op == "template-id" && !value_template.empty()) {
     Json::Array args;
-    for (auto &a : concept_args)
+    for (auto &a : value_arguments)
       args.push_back(a.json());
-    result["kind"] = "concept-id";
-    if (concept_ref.parameter)
-      result["parameter"] = int64_t(*concept_ref.parameter);
+    result["kind"] = value_template.kind == TemplateKind::Variable
+                         ? "variable-template-id"
+                         : "concept-id";
+    if (value_template.parameter)
+      result["parameter"] = int64_t(*value_template.parameter);
     else
-      result["name"] = concept_ref.name;
+      result["name"] = value_template.name;
     result["arguments"] = std::move(args);
   } else if ((op == "." || op == "->") && left && is_member_call &&
              !callee_name.empty()) {
@@ -861,17 +863,11 @@ Variable *DependentValue::lookup_object(Context &ctx, const Template &def,
   return found;
 }
 
-bool DependentValue::bind_call(Context &ctx, const Template &def,
-                               string_view mod_prefix, const string &spelling) {
-  if (mod_prefix.empty())
-    return false;
-  Parser parser(ctx, {});
-  parser.ns = def.scope;
-  if (!def.body.empty())
-    parser.semantic_epoch = def.body.front().lookup_epoch;
-  bool simple = !spelling.contains("::");
-  string name = spelling;
-  if (!simple) {
+bool DependentValue::resolve_value_name(Parser &parser, const string &spelling,
+                                        const Loc &loc, string &name) {
+  if (!spelling.contains("::"))
+    name = spelling;
+  else {
     // Resolve namespace aliases one component at a time, including
     // qualifiers found through a using-directive.
     size_t first = spelling.starts_with("::") ? 2 : 0;
@@ -887,7 +883,20 @@ bool DependentValue::bind_call(Context &ctx, const Template &def,
       first = end + 2;
     }
   }
-  if (parser.lookup(name))
+  return !parser.lookup(name);
+}
+
+bool DependentValue::bind_call(Context &ctx, const Template &def,
+                               string_view mod_prefix, const string &spelling) {
+  if (mod_prefix.empty())
+    return false;
+  Parser parser(ctx, {});
+  parser.ns = def.scope;
+  if (!def.body.empty())
+    parser.semantic_epoch = def.body.front().lookup_epoch;
+  bool simple = !spelling.contains("::");
+  string name;
+  if (!resolve_value_name(parser, spelling, loc, name))
     return false;
   // Stop at the first scope containing a declaration, exactly as in
   // Parser::named. A scalar overload in a parent scope can be hidden by
@@ -927,15 +936,14 @@ bool DependentValue::bind_call(Context &ctx, const Template &def,
   return true;
 }
 
-std::span<const TemplateParam>
-DependentValue::lookup_concept(Context &ctx, const Template &def,
-                               string_view mod_prefix, const string &spelling,
-                               ConceptRef &resolved, size_t arity,
-                               PackExpansion *expansion) {
+std::span<const TemplateParam> DependentValue::lookup_value_template(
+    Context &ctx, const Template &def, string_view mod_prefix,
+    const string &spelling, ValueTemplateRef &resolved, size_t arity,
+    PackExpansion *expansion, bool allow_variable) {
   if (mod_prefix.empty())
     return {};
-  // A template parameter hides even an identically named concept in
-  // the module. Its own head supplies the defaults seen at this use.
+  // A parameter hides a provider declaration with the same spelling.
+  // Its own head supplies the defaults seen at this use.
   auto param = std::ranges::find(def.params, spelling, &TemplateParam::name);
   if (param != def.params.end()) {
     if (param->template_kind != TemplateKind::Concept ||
@@ -955,30 +963,42 @@ DependentValue::lookup_concept(Context &ctx, const Template &def,
   }
   Parser parser(ctx, {});
   parser.ns = def.scope;
+  if (!def.body.empty())
+    parser.semantic_epoch = def.body.front().lookup_epoch;
+  string name;
+  if (!resolve_value_name(parser, spelling, def.loc, name))
+    return {};
   const Template *found = nullptr;
-  string found_rel;
   auto prefix = string(mod_prefix) + "::";
-  for (auto &path : parser.paths(spelling)) {
+  // Lookup must stop at the nearest declaration before filtering by
+  // template kind. Consider each declaration introduced by a using.
+  for (auto &path : parser.function_paths(name)) {
     if (!path.starts_with(prefix))
-      continue;
+      return {};
     auto it = ctx.generic.find(path);
     if (it == ctx.generic.end())
       continue;
     for (auto *t : it->second) {
-      if (!t->is_concept || !t->constraint_expr || t->owner || t->partial)
+      if (t->owner || t->partial || t->params.empty())
         continue;
+      if (t->kind() == TemplateKind::Variable) {
+        if (!allow_variable || !t->var_pattern)
+          return {};
+      } else if (!t->is_concept || !t->constraint_expr) {
+        return {};
+      }
       if (arity != std::dynamic_extent &&
           !TemplateMatch::resolved_arguments(*t, arity))
         continue;
       if (found && found != t)
         return {};
       found = t;
-      found_rel = path.substr(prefix.size());
     }
   }
   if (!found)
     return {};
-  resolved.name = std::move(found_rel);
+  resolved.name = string(ModuleVisibility::relative(found->name));
+  resolved.kind = found->kind();
   return found->params;
 }
 
@@ -1070,9 +1090,9 @@ struct ValueReader : ValueScope {
   }
 
   bool type_argument(std::span<const Token> tokens, string_view prefix,
-                     vector<DependentValue::ConceptArg> &out,
+                     vector<DependentValue::TemplateOperand> &out,
                      const TemplateParam *slot = nullptr) {
-    DependentValue::ConceptArg arg;
+    DependentValue::TemplateOperand arg;
     arg.pattern = type_use(tokens, prefix, slot);
     if (!arg.pattern)
       return false;
@@ -1091,7 +1111,7 @@ struct ValueReader : ValueScope {
   }
 
   bool concept_argument(std::span<const Token> tokens, string_view prefix,
-                        vector<DependentValue::ConceptArg> &out) {
+                        vector<DependentValue::TemplateOperand> &out) {
     bool spread = tokens.size() > 1 && tokens.back().is("...");
     if (spread)
       tokens = tokens.first(tokens.size() - 1);
@@ -1103,9 +1123,9 @@ struct ValueReader : ValueScope {
         return false;
       spelling += tokens[i].text;
     }
-    DependentValue::ConceptArg arg;
+    DependentValue::TemplateOperand arg;
     PackExpansion use;
-    auto head = DependentValue::lookup_concept(
+    auto head = DependentValue::lookup_value_template(
         ctx, def, prefix, spelling, arg.concept_ref, std::dynamic_extent,
         spread ? &use : expansion);
     if (head.empty() || (spread && use.empty()))
@@ -1123,7 +1143,7 @@ struct ValueReader : ValueScope {
   }
 
   bool decltype_argument(std::span<const Token> as, unsigned depth,
-                         vector<DependentValue::ConceptArg> &out) {
+                         vector<DependentValue::TemplateOperand> &out) {
     if (as.size() < 4 || !as[0].is("decltype") || !as[1].is("(") ||
         !as.back().is(")") || (as.size() == 4 && as[2].is("auto")))
       return false;
@@ -1134,11 +1154,11 @@ struct ValueReader : ValueScope {
     return true;
   }
 
-  // A concept head determines the argument kind. A dependent function
+  // A bound head determines the argument kind. A dependent function
   // can have an unknown head, in which case the syntax decides.
   bool template_argument(std::span<const Token> as, string_view prefix,
                          unsigned depth, const TemplateParam *slot,
-                         vector<DependentValue::ConceptArg> &out) {
+                         vector<DependentValue::TemplateOperand> &out) {
     if (as.empty())
       return false;
     if (slot && slot->template_params)
@@ -1183,7 +1203,7 @@ struct ValueReader : ValueScope {
   }
 
   bool template_arguments(const vector<Tokens> &args, unsigned depth,
-                          vector<DependentValue::ConceptArg> &out,
+                          vector<DependentValue::TemplateOperand> &out,
                           std::span<const TemplateParam> head = {},
                           size_t implicit = 0) {
     if (args.size() > 16)
@@ -1697,7 +1717,7 @@ struct ValueReader : ValueScope {
               extra_args = arguments(rest);
             if (!rest.empty() || extra_args.size() > 16)
               return {};
-            auto head = DependentValue::lookup_concept(
+            auto head = DependentValue::lookup_value_template(
                 ctx, def, mod_prefix, cname, req.return_concept,
                 1 + extra_args.size(), expansion);
             if (!type_concept_head(head))
@@ -2077,21 +2097,21 @@ struct ValueReader : ValueScope {
                   return {};
                 parsed_id = true;
               } else if (rest.size() < input.size() && args.size() <= 16) {
-                DependentValue::ConceptRef ref;
-                auto head = DependentValue::lookup_concept(
-                    ctx, def, mod_prefix, spelling, ref, args.size(),
-                    expansion);
+                DependentValue::ValueTemplateRef ref;
+                auto head = DependentValue::lookup_value_template(
+                    ctx, def, mod_prefix, spelling, ref, args.size(), expansion,
+                    true);
                 if (!head.empty()) {
-                  vector<DependentValue::ConceptArg> parsed_cargs;
-                  if (!template_arguments(args, depth, parsed_cargs, head))
+                  vector<DependentValue::TemplateOperand> operands;
+                  if (!template_arguments(args, depth, operands, head))
                     return {};
                   input = rest;
-                  node->op = "concept";
-                  node->concept_ref = std::move(ref);
-                  node->concept_args = std::move(parsed_cargs);
+                  node->op = "template-id";
+                  node->value_template = std::move(ref);
+                  node->value_arguments = std::move(operands);
                   parsed_id = true;
                 } else if (!rest.empty() && rest.front().is("(")) {
-                  vector<DependentValue::ConceptArg> parsed_targs;
+                  vector<DependentValue::TemplateOperand> parsed_targs;
                   if (template_arguments(args, depth, parsed_targs)) {
                     input = rest.subspan(1);
                     vector<ValuePattern> parsed_args;
@@ -3516,8 +3536,8 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         return ctx.types.indirect(t, rt.ref_or_ptr, where);
       return t;
     };
-    auto resolve_concept = [&](const ConceptRef &ref,
-                               const Loc &where) -> Template * {
+    auto resolve_value_template = [&](const ValueTemplateRef &ref,
+                                      const Loc &where) -> Template * {
       if (ref.parameter) {
         auto t = bound_type(*ref.parameter, where, true);
         return t && t->deduction && t->deduction->is_concept ? t->deduction
@@ -3527,17 +3547,21 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         auto it = ctx.generic.find(string(mod_prefix) + "::" + ref.name);
         if (it != ctx.generic.end())
           for (auto *t : it->second)
-            if (t->is_concept && !t->owner && !t->partial)
+            if (t->kind() == ref.kind && !t->owner && !t->partial)
               return t;
       }
       return nullptr;
     };
-    auto apply_concept = [&](const ConceptRef &ref, const Loc &where,
-                             vector<TemplateArgument> &args) -> Result<Expr> {
+    auto apply_value_template =
+        [&](const ValueTemplateRef &ref, const Loc &where,
+            vector<TemplateArgument> &args) -> Result<Expr> {
       try {
-        auto *c = resolve_concept(ref, where);
+        auto *c = resolve_value_template(ref, where);
         if (!c)
-          return failure("unresolved concept '" + ref.name + "'",
+          return failure((ref.kind == TemplateKind::Variable
+                              ? "unresolved variable template '"
+                              : "unresolved concept '") +
+                             ref.name + "'",
                          "E.lookup.name", where);
         if (ref.parameter) {
           auto values = TemplateMatch::resolve_head(
@@ -3566,11 +3590,11 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         return failure("unbound type template parameter", "E.template", id.loc);
       return t;
     };
-    auto form_argument = [&](const ConceptArg &a, const Loc &where,
+    auto form_argument = [&](const TemplateOperand &a, const Loc &where,
                              const vector<TemplateArgument> *locals =
                                  nullptr) -> Result<TemplateArgument> {
       if (!a.concept_ref.empty()) {
-        auto *c = resolve_concept(a.concept_ref, where);
+        auto *c = resolve_value_template(a.concept_ref, where);
         if (!c)
           return failure("unresolved concept template argument",
                          "E.lookup.name", where);
@@ -3608,8 +3632,8 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
     // An ellipsis in a template-id expands at this argument list, not at
     // an enclosing fold. An empty pack contributes no arguments.
     auto append_arguments =
-        [&](vector<TemplateArgument> &args, const vector<ConceptArg> &pattern,
-            const Loc &where,
+        [&](vector<TemplateArgument> &args,
+            const vector<TemplateOperand> &pattern, const Loc &where,
             const vector<TemplateArgument> *locals = nullptr) -> Result<void> {
       for (auto &a : pattern) {
         if (a.expansion.empty()) {
@@ -3709,7 +3733,8 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
                                   &local_bindings))
               return ctx.literal(node.loc, ctx.types[K::Bool], 0);
             try {
-              auto ok = apply_concept(req.return_concept, req.loc, cargs);
+              auto ok =
+                  apply_value_template(req.return_concept, req.loc, cargs);
               if (!ok)
                 return ctx.literal(node.loc, ctx.types[K::Bool], 0);
               auto cv = try_constant(ctx, p.boolean(*ok));
@@ -3723,13 +3748,13 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       }
       return ctx.literal(node.loc, ctx.types[K::Bool], 1);
     }
-    if (node.op == "concept" && !node.concept_ref.empty()) {
+    if (node.op == "template-id" && !node.value_template.empty()) {
       vector<TemplateArgument> args;
-      args.reserve(node.concept_args.size());
-      if (auto added = append_arguments(args, node.concept_args, node.loc);
+      args.reserve(node.value_arguments.size());
+      if (auto added = append_arguments(args, node.value_arguments, node.loc);
           !added)
         return std::unexpected(added.error());
-      return apply_concept(node.concept_ref, node.loc, args);
+      return apply_value_template(node.value_template, node.loc, args);
     }
     // [expr.unary.op] Only the unparenthesized qualified-id can form a
     // pointer to member. Resolve it before ordinary value lookup, which

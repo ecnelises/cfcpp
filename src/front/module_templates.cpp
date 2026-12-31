@@ -18,8 +18,10 @@ Template *find_template(const Context &ctx, const ModuleScope &scope,
     if (def->params.empty() || def->partial || def->owner ||
         def->kind() != kind || ModuleVisibility::relative(def->name) != name)
       continue;
-    if (kind == TemplateKind::Type ? !def->alias_type && !def->class_pattern
-                                   : !def->constraint_expr)
+    if ((kind == TemplateKind::Type && !def->alias_type &&
+         !def->class_pattern) ||
+        (kind == TemplateKind::Concept && !def->constraint_expr) ||
+        (kind == TemplateKind::Variable && !def->var_pattern))
       continue;
     if (found)
       return nullptr;
@@ -73,40 +75,42 @@ ValuePattern rebind_expression(const ValuePattern &pattern, Context &ctx,
   };
   if (node->callee_template_args)
     rebind_arguments(*node->callee_template_args);
-  // A provider's concept declaration supplies the head needed to check
-  // omitted arguments and the position of each expansion.
-  auto rebind_concept = [&](const auto &ref, auto &args, size_t implicit,
-                            const Loc &loc) {
+  // The provider declaration supplies the head needed to check omitted
+  // arguments, argument kinds and the position of each expansion.
+  auto rebind_value_template = [&](const auto &ref, auto &args, size_t implicit,
+                                   const Loc &loc) {
     if (!ref.parameter) {
-      auto target = find_template(ctx, scope, ref.name, TemplateKind::Concept);
+      auto target = find_template(ctx, scope, ref.name, ref.kind);
       if (!target ||
           !TemplateMatch::resolved_arguments(*target, implicit + args.size()))
-        invalid(loc, "concept arguments");
+        invalid(loc, "template-id arguments");
       auto &head = target->params;
       if (implicit && !type_concept_head(head))
         invalid(loc, "return type concept");
       for (size_t i = 0; i < args.size(); ++i) {
         auto &slot = head[std::min(implicit + i, head.size() - 1)];
         if (!args[i].expansion.empty() && !slot.pack)
-          invalid(loc, "concept argument expansion");
-        if (!ModuleDeclarations::matches_concept_argument(
+          invalid(loc, "template-id argument expansion");
+        if (!ModuleDeclarations::matches_template_argument(
                 args[i], slot.type,
                 slot.template_params ? std::optional{slot.template_kind}
                                      : std::nullopt))
-          invalid(loc, "concept argument kind");
+          invalid(loc, "template-id argument kind");
       }
     }
     rebind_arguments(args);
   };
-  if (node->op == "concept")
-    rebind_concept(node->concept_ref, node->concept_args, 0, node->loc);
+  if (node->op == "template-id")
+    rebind_value_template(node->value_template, node->value_arguments, 0,
+                          node->loc);
   for (auto &param : node->req_params)
     rebind_type(param.type_pattern);
   for (auto &req : node->requirements) {
     req.expr = rebind_expression(req.expr, ctx, scope);
     rebind_type(req.type_pattern);
     if (!req.return_concept.empty())
-      rebind_concept(req.return_concept, req.return_concept_args, 1, req.loc);
+      rebind_value_template(req.return_concept, req.return_concept_args, 1,
+                            req.loc);
   }
   for (auto &el : node->elements)
     el.value = rebind_expression(el.value, ctx, scope);
