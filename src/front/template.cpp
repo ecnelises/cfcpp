@@ -2889,6 +2889,51 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
                  "E.template.specialization");
     return;
   }
+  // [temp.spec.partial] A partial specialization does not introduce
+  // a new name. An unqualified template-id can find a primary through
+  // an inline namespace, a using-declaration or a using-directive.
+  // Publish the specialization under that primary's canonical name.
+  if (!owner && !def.owner && !qualified_member && !qualifier_size &&
+      def.partial && !def.params.empty() && (def.record || def.variable)) {
+    auto id = unqualified(def.name);
+    auto context = semantic_context();
+    auto limit = definition_epoch();
+    auto visible = [&](const string &path) {
+      if (visible_template(path, limit) ||
+          (ctx.names.contains(path) &&
+           context.visible(ctx.declarations.types, path)))
+        return true;
+      return !def.record &&
+             ((ctx.globals.contains(path) &&
+               context.visible(ctx.declarations.objects, path)) ||
+              (ctx.overloads.contains(path) &&
+               !visible_functions(path, limit).empty()));
+    };
+    const Template *primary = nullptr;
+    for (auto &path : namespace_paths(ns, id, false, visible, limit)) {
+      auto group = ctx.generic.find(path);
+      if (group == ctx.generic.end())
+        continue;
+      for (auto candidate : group->second) {
+        if (candidate->partial || candidate->owner ||
+            candidate->hidden_friend() || candidate->kind() != def.kind() ||
+            context.hidden_header_name(path, candidate->first_declaration))
+          continue;
+        if (primary && primary != candidate)
+          diagnostic(loc, "ambiguous primary template for '" + id + "'",
+                     "E.lookup.ambiguous");
+        primary = candidate;
+      }
+    }
+    if (!primary)
+      diagnostic(loc, "no primary template for '" + id + "'",
+                 "E.template.specialization");
+    if (!encloses_namespace(primary->scope))
+      diagnostic(loc, "specialization outside an enclosing namespace",
+                 "E.template.scope");
+    def.name = primary->name;
+    def.scope = primary->scope;
+  }
   check_requirements(def, def.constraint, ctx.opt.dialect.year);
   check_requirements(def, def.trailing, ctx.opt.dialect.year);
   if ((qualified_member || def.record) && body_start)

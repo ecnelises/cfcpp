@@ -9843,3 +9843,19 @@ support = "partial"
 positive = ["language/operator-nonmember-scope-enum", "language/operator-nonmember-scope-reverse", "language/operator-nonmember-scope-unequal", "language/operator-nonmember-scope-addition", "language/operator-nonmember-scope-same", "language/operator-nonmember-scope-global", "language/operator-nonmember-scope-friend", "language/operator-nonmember-scope-operand", "language/operator-nonmember-scope-template", "language/operator-nonmember-scope-assert", "language/operator-nonmember-scope-adl", "language/operator-nonmember-scope-nested", "language/operator-nonmember-scope-hidden"]
 negative = ["diagnostics/operator-nonmember-scope-left", "diagnostics/operator-nonmember-scope-right", "diagnostics/operator-nonmember-scope-call", "diagnostics/operator-nonmember-scope-member", "diagnostics/operator-nonmember-scope-sum", "diagnostics/operator-nonmember-scope-outside"]
 boundary = ["language/operator-nonmember-scope-single", "language/operator-nonmember-scope-no-base", "language/operator-nonmember-scope-using", "language/operator-nonmember-scope-literals"]
+
+[partial-primary-namespace-lookup]
+clause = "temp.spec"
+claim = "Identify the primary class or variable template of an unqualified partial specialization through visible namespace declarations and directives."
+support = "partial"
+positive = ["templates/specialization-owner-class-directive", "templates/specialization-owner-variable-directive", "templates/specialization-owner-class-using", "templates/specialization-owner-variable-using", "templates/specialization-owner-class-inline", "templates/specialization-owner-variable-inline", "templates/specialization-owner-class-transitive", "templates/specialization-owner-variable-transitive", "templates/specialization-owner-class-mixed", "templates/specialization-owner-variable-mixed", "templates/specialization-owner-diamond", "templates/specialization-owner-hiding"]
+negative = ["diagnostics/specialization-owner-no-primary", "diagnostics/specialization-owner-no-variable", "diagnostics/specialization-owner-ambiguous", "diagnostics/specialization-owner-sibling", "diagnostics/specialization-owner-scope", "diagnostics/specialization-owner-class-invisible", "diagnostics/specialization-owner-variable-invisible", "diagnostics/specialization-owner-non-template"]
+boundary = ["templates/specialization-owner-class-alias", "templates/specialization-owner-variable-alias", "templates/specialization-owner-explicit-inline", "templates/specialization-owner-variable-global", "templates/specialization-owner-using-later"]
+
+[partial-member-owner-namespace]
+clause = "temp.spec"
+claim = "Use the primary's namespace when matching declarations, constraints and out-of-class definitions of partial specializations."
+support = "partial"
+positive = ["templates/specialization-owner-body", "templates/specialization-owner-body-using", "templates/specialization-owner-method", "templates/specialization-owner-method-using", "templates/specialization-owner-method-transitive", "templates/specialization-owner-method-inline", "templates/specialization-owner-forward", "templates/specialization-owner-forward-using", "templates/specialization-owner-detection", "templates/specialization-owner-constraint", "templates/specialization-owner-variable-constraint", "templates/specialization-owner-variable-constraint-inline", "templates/specialization-owner-graph", "templates/specialization-owner-graph-local", "templates/specialization-owner-graph-using"]
+negative = ["diagnostics/specialization-owner-duplicate", "diagnostics/specialization-owner-duplicate-using", "diagnostics/specialization-owner-duplicate-inline", "diagnostics/specialization-owner-unchanged", "diagnostics/specialization-owner-unchanged-using"]
+boundary = ["templates/specialization-owner-method-qualified", "templates/specialization-owner-earlier", "templates/specialization-owner-no-friend", "templates/specialization-owner-graph-inside"]

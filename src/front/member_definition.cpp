@@ -187,8 +187,13 @@ bool Parser::member_definition(const Template &head, size_t prefix,
 
   Parser parser(ctx, Tokens(body.begin() + base + 1, body.begin() + last));
   auto args = parser.template_args();
-  for (auto &path : paths(name)) {
-    auto it = ctx.generic.find(path);
+  // A using-declaration names the primary. Its local lookup entry
+  // need not contain partial specializations declared subsequently.
+  // Match the outer head against the primary's full declaration set.
+  for (auto primary : type_templates(name, head.loc, LookupKind::TypeOnly)) {
+    if (!primary->record)
+      continue;
+    auto it = ctx.generic.find(primary->name);
     if (it == ctx.generic.end())
       continue;
     for (auto record : it->second) {
