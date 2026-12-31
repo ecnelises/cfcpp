@@ -132,6 +132,36 @@ It still checks whether the name can denote a template.
 include the outstanding reference differences. Full dependent lookup,
 inherited friend declarations and cross-module binding still need review.
 
+## Scope and type dependence in template definitions
+
+The [definition check](../src/front/template.cpp) keeps the declaration
+point and type dependence of local arguments. A function call with a
+fixed parameter or local scalar can require a declaration before any
+instantiation. A dependent operand can defer lookup. The
+[statement boundaries](../src/front/lexical.hpp) determine where a
+binding stops hiding an outer name, including an initializer followed
+by both arms of an `if`. The tests exercise
+[declaration order](../tests/conformance/cases/templates/definition-local-point.cpp),
+[fixed parameters](../tests/conformance/cases/diagnostics/definition-local-parameter.cpp)
+and [member pointers](../tests/conformance/cases/templates/definition-local-member-pointer.cpp).
+This analysis still needs coverage of general expressions and dependent
+base classes.
+
+A [qualified friend constructor](../tests/conformance/cases/language/qualified-grant-ctor.cpp)
+uses the granting declaration's target class for member lookup. A leading
+`::` selects global scope even when a declaration has a return type.
+Ordinary lookup for a [non-member operator](../tests/conformance/cases/language/operator-nonmember-scope-friend.cpp)
+skips class scopes. Member candidates and friends found through argument
+types still participate separately.
+
+When a type is incomplete, instantiation can defer runtime cleanup.
+[Constant evaluation](../tests/conformance/cases/templates/incomplete-body-destructor-evaluation.cpp)
+can require the body earlier. Other checks cover the class value after a
+[conditional conversion](../tests/conformance/cases/language/conditional-class-value-indexed.cpp)
+and [floating overload resolution](../tests/conformance/cases/library/floating-abs-cstdlib-double.cpp)
+with `<cstdlib>` alone. The [Windows results](standards.md#definition-time-lookup-and-specialization-on-windows)
+record reference differences.
+
 ## Dependent type names and local declarations
 
 [Qualified lookup](../src/front/parser.cpp) tracks dependence through
@@ -207,6 +237,13 @@ checks explicit requests against the selected declaration. An extern
 instantiation can leave the initializer unevaluated while still supporting
 deduction and constant evaluation when needed. An explicit definition
 keeps its symbol available for [independent consumers](windows.md#variable-templates-across-objects).
+
+For static member variable templates, each template head binds its own
+parameters before matching the [specialization pattern](../tests/conformance/cases/templates/static-member-pattern-rename.cpp).
+When a using directive brings a primary template into scope, the
+specialization belongs to the primary's namespace. The
+[graph regression](../tests/conformance/cases/templates/specialization-owner-graph-local.cpp)
+combines an unnamed namespace, a qualified friend and a dependent call.
 
 The [variable template checks](standards.md#variable-templates-and-separate-compilation-on-windows)
 cover both Windows targets and the VM. Cross-module instantiation

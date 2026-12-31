@@ -367,6 +367,27 @@ hard-link alias test skipped in the sandbox and passed on a direct
 host rerun. These targeted runs and the clean CTest build used
 different snapshots.
 
+### Overlapping x64 block transfers
+
+The [x64 backend](../src/backend/x64.cpp) now preserves the source bytes
+of a block copy with overlapping operands. A reduced IR program returned
+42 on the VM and 0 on both Windows targets before `614482f8`. It now
+returns 42 on all three. Small copies load the source into registers
+before storing. Larger copies choose the traversal direction from the
+addresses. The [backend regression](../tests/backend.py) covers 29
+lengths, six shifts and two fill values, checking the adjacent bytes
+as well as the destination. The Windows backend and IR run passed 99
+tests and skipped 13.
+
+An independent comparison with `memmove` and `memset` exercised 266
+lengths through 4,097 bytes. All 187,264 comparisons per target passed
+on Windows GNU, Windows MSVC and Linux x64 under WSL. The generated
+stress object grew from 70,524 to 81,932 bytes on Windows. A separate
+comparison of eight compiler sources with the same frontend at C++23
+`-O2` on Windows MSVC reduced combined code size from 4,932,388 to
+4,890,548 bytes and total object size from 18,719,637 to 18,678,613.
+These measurements describe code size only.
+
 ## Bootstrap audit
 
 In an x64 Developer PowerShell, use the host SDK and linker without a
@@ -455,6 +476,13 @@ The ordinary `providers` entry still exceeded the 90-second limit.
 In a separate timing experiment the 26 provider responses were identical
 for the original, inlined and register-allocated builds. Provider CPU
 times were 187.47, 170.14 and 131.94 seconds, respectively.
+
+A later self-build of the same sources completed in 2,044 seconds.
+The separate core run passed eight of nine tests. The ordinary
+`providers` consumer exceeded 90 seconds again. Run independently,
+it produced the same 26 responses in 101.83 seconds of wall time,
+including 80.47 seconds of CPU time. The CTest timeout still counts
+as a failure.
 
 The following measurements used the same `cfcpp.front` source and
 24 prebuilt providers with C++23 and `x86_64-windows-msvc`.
@@ -1122,6 +1150,24 @@ The [frontend](../src/front/bit_builtin.hpp) recognizes the `int`,
 and the Windows 32-bit `long`. The VM diagnoses zero operands for the
 public leading and trailing zero builtins. The library's internal
 operations retain the defined zero result needed by `<bit>`.
+
+A subsequent Ninja run for 27 tools reported 20 failed C++ objects.
+Successive development drivers recompiled all 20 individually from
+unmodified sources at `f26360f2`, using the CMake commands with C++20,
+the MSVC ABI and `-O0`. The list overlaps the earlier probes.
+
+| Area | Recompiled source files (without `.cpp`) |
+| --- | --- |
+| Scalar, SandboxIR and instrumentation | GVN, Instruction, Tracker, PGOMemOPSizeOpt |
+| OpenMP | OMP, OMPIRBuilder |
+| Vectorization | DependencyGraph, InstrMaps, Legality, BottomUpVec, SandboxVectorizerPassBuilder, Scheduler, SLPVectorizer |
+| Linking and interprocedural optimization | IRMover, Attributor, AttributorAttributes, GlobalSplit, MemProfContextDisambiguation, OpenMPOpt, SampleProfileProbe |
+
+The SLPVectorizer compilation took 736 seconds with a peak of about
+2,990 MiB and produced a 25,891,140-byte object. The MemProf compilation
+took 319 seconds and produced a 17,979,846-byte object. Keep these
+individual compilations separate from a clean build, linking the tools
+and testing their output.
 
 ## Assembling and inspecting LLVM outputs
 

@@ -46,17 +46,17 @@ Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
 The [review list](../tests/conformance/requirements.toml) for the current
-test inventory at `5bcdcbc0` has 1,259 entries, 140 implemented and
-1,119 partial. This is a selected subset. The totals apply edition
+test inventory at `80f26068` has 1,279 entries, 140 implemented and
+1,139 partial. This is a selected subset. The totals apply edition
 overrides and count a shared requirement once in each applicable edition.
 
 | Edition | Applicable test files | Labels cited / indexed | Reviewed as implemented | Reviewed as partial |
 | --- | ---: | ---: | ---: | ---: |
-| C++20 | 17,515 | 1,572 / 2,464 | 92 | 972 |
-| C++23 | 18,801 | 1,795 / 3,003 | 123 | 1,011 |
-| C++26 | 21,427 | 2,153 / 3,460 | 137 | 1,119 |
+| C++20 | 17,945 | 1,572 / 2,464 | 92 | 991 |
+| C++23 | 19,236 | 1,795 / 3,003 | 123 | 1,031 |
+| C++26 | 21,862 | 2,153 / 3,460 | 137 | 1,139 |
 
-There are 21,533 distinct files. A clause label can cover many rules,
+There are 21,968 distinct files. A clause label can cover many rules,
 including rules about diagnostics, complexity and behavior on failure.
 Neither a cited label nor a successful include establishes those rules.
 To assess a release candidate, freeze its sources, compiler, headers,
@@ -65,6 +65,36 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+## Definition-time lookup and specialization on Windows
+
+Each row comes from a separate group of files. The cfcpp column gives
+the count **per target**, identical for the VM, Windows GNU and Windows
+MSVC. Execution tests used `-O0` and `-O2`. Diagnostics ran once per
+applicable edition. The cl reference ran once per applicable edition.
+The groups overlap and use successive development builds.
+
+| Change | Files | cfcpp passes per target | cl matches |
+| --- | ---: | ---: | ---: |
+| Qualified friend special members and conversions (`65a226f6`) | 74 | 354/354 | 198/222 |
+| Incomplete arguments and evaluation of bodies (`7f984640`) | 40 | 201/201 | 120/120 |
+| Conditional class results (`bf4758f5`) | 30 | 168/168 | 90/90 |
+| Floating overloads of `std::abs` (`a571988a`) | 30 | 155/155 | 75/85 |
+| Leading global qualifier (`ce1b87b6`) | 93 | 477/477 | 276/279 |
+| Member variable template patterns (`9ca3ff4b`) | 64 | 330/330 | 186/192 |
+| Non-member operators (`2904840f`) | 23 | 120/120 | 63/69 |
+| Namespace of a specialization (`2a2e0fec`) | 49 | 255/255 | 141/147 |
+| Fixed local arguments (`80f26068`) | 96 | 408/408 | 267/288 |
+
+The floating-point differences are five constant evaluations in each
+of the C++23 and latest modes. For qualified friends cl accepted three
+negative cases and rejected five positive cases across all three modes.
+For member templates it accepted an ambiguity and rejected a
+[renamed parameter](../tests/conformance/cases/templates/static-member-pattern-rename.cpp).
+Other differences include lookup behind a global qualifier, ambiguous
+operators, the scope of a specialization and seven missing diagnostics
+for local arguments. A wider VM run on the local changes passed all
+5,557 observations on 1,652 files.
 
 ## Enclosing classes and qualified template names on Windows
 
@@ -129,6 +159,19 @@ on 20,196 files at `75c81d9e` and 94,128/94,128 on 20,396 files at
 `56b98276`. These inventories overlap. On Debian under WSL, Clang 19
 at `7b835087` passed 15/15 CTest entries with module builds enabled.
 The separate backend run there had 22 passes and seven skips.
+
+At `75c81d9e` the native runs covered 19,619 files. Windows GNU passed
+90,226/90,226. Windows MSVC passed 90,205/90,226 with 21 launch errors
+(WinError 225). A later check of ten files including these cases and
+other earlier failures passed 49/49 per target on a development driver.
+The original errors remain in the frozen results.
+
+A separate cl 19.52.37032 reference run at `0eafef01` covered 19,961
+files. Of 53,291 observations, 44,899 matched, 7,520 differed, 177
+reported errors and 695 skipped. Of the errors, 144 occurred while
+building prerequisite units. The old report used the GNU target label
+for the host. Its reference mode, version and predefined macros identify
+cl for x64, using C++20, C++23 and latest modes.
 
 ## Template ordering and expression lifetimes on Windows
 
