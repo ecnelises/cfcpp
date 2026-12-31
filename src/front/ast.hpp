@@ -651,9 +651,11 @@ struct Scope {
   // A simple reflection-name can denote an alias declaration, while
   // ordinary lookup continues to use its canonical target.
   Map<uint64_t> alias_reflections;
-  // An elaborated type may name a class via a using-declaration but
-  // cannot name a typedef, even when its spelling matches the class.
-  vector<string> type_aliases;
+  // [basic.scope.scope] A typedef-name conflicts with an object or
+  // function even if a prior class declaration already introduced that
+  // name. The flag records whether elaborated lookup must go through
+  // the alias. A using-declaration of a tag introduces no typedef-name.
+  Map<bool> type_aliases;
   // A block alias can refer to a type parameter even after substitution
   // has replaced its target by a concrete type.
   vector<string> dependent_aliases;
@@ -662,6 +664,15 @@ struct Scope {
   Map<string> namespace_alias;
   Map<vector<string>> using_functions;
   Map<BlockFunctions> block_functions;
+  bool has_function(const string &name) const {
+    return block_functions.contains(name) || using_functions.contains(name);
+  }
+  bool has_value(const string &name) const {
+    return vars.contains(name) || has_function(name);
+  }
+  bool has_alias(const string &name) const {
+    return type_aliases.contains(name) || namespace_alias.contains(name);
+  }
   struct Pack {
     vector<string> names;
     bool type = false;

@@ -906,6 +906,10 @@ Ty Parser::lookup_type(const string &name, bool as_template, const Loc *use,
                  ? nullptr
                  : global_type(found->first, found->second);
     }
+    // A block-scope object or function hides a tag with the same name
+    // for ordinary lookup. Type-only lookup can still reach the tag.
+    if (kind == LookupKind::Ordinary && it->has_value(name))
+      return nullptr;
     if (auto t = it->names.find(name); t != it->names.end()) {
       if (!as_template && t->second->deduction &&
           t->second->deduction->variable) {
@@ -913,15 +917,12 @@ Ty Parser::lookup_type(const string &name, bool as_template, const Loc *use,
           continue;
         return nullptr;
       }
-      if (via_alias)
-        *via_alias =
-            std::ranges::find(it->type_aliases, name) != it->type_aliases.end();
+      if (via_alias) {
+        auto alias = it->type_aliases.find(name);
+        *via_alias = alias != it->type_aliases.end() && alias->second;
+      }
       return t->second;
     }
-    if (kind == LookupKind::Ordinary &&
-        (it->vars.contains(name) || it->block_functions.contains(name) ||
-         it->using_functions.contains(name)))
-      return nullptr;
   }
   if (owner && (unqualified(owner->name) == name ||
                 unqualified(owner->name).starts_with(name + "<")))
@@ -1067,7 +1068,8 @@ void Parser::check_redeclaration(const string &name, const Loc &loc) const {
   auto conflicts = [&](const Scope &s) {
     return s.vars.contains(name) || s.packs.contains(name);
   };
-  if (scopes.back().packs.contains(name) ||
+  if (scopes.back().packs.contains(name) || scopes.back().has_alias(name) ||
+      scopes.back().has_function(name) ||
       (scopes.back().substatement && conflicts(scopes[scopes.size() - 2])))
     diagnostic(loc, "redefinition of '" + name + "'", "E.decl.redefinition");
 }
@@ -1253,11 +1255,10 @@ bool Parser::type_start() const {
             found->second, [&](auto def) { return introduces_type(*def); });
       return ctx.names.contains(path);
     }
+    if (it->has_value(name))
+      return false;
     if (auto t = it->names.find(name); t != it->names.end())
       return !t->second->deduction || introduces_type(*t->second->deduction);
-    if (it->vars.contains(name) || it->block_functions.contains(name) ||
-        it->using_functions.contains(name))
-      return false;
   }
   if (owner && !name.contains("::")) {
     if (unqualified(owner->name) == name ||

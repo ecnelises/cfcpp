@@ -226,7 +226,7 @@ void Parser::namespace_decl(bool inlined) {
           header_namespace(it->second) != *target)
         return true;
       return fn ? (scopes.back().names.contains(path) ||
-                   scopes.back().vars.contains(path))
+                   scopes.back().has_value(path))
                 : (ctx.namespaces.contains(path) ||
                    ctx.unbound_class_templates.contains(path) ||
                    non_namespace(path));
@@ -322,13 +322,15 @@ void Parser::declare_alias(const string &name, Ty t, Loc loc,
   bool local = block_scope();
   bool new_name = local ? !scopes.back().names.contains(name)
                         : !ctx.names.contains(qualify(name));
+  if (local && (scopes.back().has_value(name) ||
+                scopes.back().namespace_alias.contains(name)))
+    diagnostic(loc, "conflicting type alias '" + name + "'",
+               "E.decl.redefinition");
   alias(name, t, loc);
-  if (new_name && (t->object() || t->k == K::Enum)) {
-    if (local)
-      scopes.back().type_aliases.push_back(name);
-    else
-      ctx.declarations.type_aliases.insert(qualify(name));
-  }
+  if (local)
+    scopes.back().type_aliases.try_emplace(name, new_name);
+  else if (new_name && (t->object() || t->k == K::Enum))
+    ctx.declarations.type_aliases.insert(qualify(name));
   if (!local && !owner && ctx.modules)
     ctx.modules->type_aliases.insert(qualify(name));
   if (ctx.opt.dialect.year < 26 || (!local && values.empty()))
@@ -538,13 +540,15 @@ void Parser::using_decl() {
             require_external(t);
         }
         auto id = unqualified(name);
+        bool typedef_name = via_alias || (!t->object() && t->k != K::Enum);
+        if (block_scope() && ((typedef_name && scopes.back().has_value(id)) ||
+                              scopes.back().namespace_alias.contains(id)))
+          diagnostic(loc, "conflicting using declaration for '" + id + "'",
+                     "E.decl.redefinition");
         alias(id, t, loc);
         if (block_scope()) {
-          auto &aliases = scopes.back().type_aliases;
-          if (via_alias)
-            aliases.push_back(id);
-          else if (!aliases.empty())
-            std::erase(aliases, id);
+          if (typedef_name)
+            scopes.back().type_aliases.try_emplace(id, true);
         } else if (via_alias)
           ctx.declarations.type_aliases.insert(qualify(id));
         else
@@ -569,6 +573,10 @@ void Parser::using_decl() {
         // A namespace binding must survive delayed parsing and template
         // instantiation. Keep the original object and its linkage.
         auto id = unqualified(name);
+        if (block_scope() &&
+            (scopes.back().has_alias(id) || scopes.back().has_function(id)))
+          diagnostic(loc, "conflicting using declaration for '" + id + "'",
+                     "E.decl.redefinition");
         auto &table = fn ? scopes.back().vars : ctx.globals;
         if (!fn)
           id = qualify(id);
@@ -597,6 +605,10 @@ void Parser::using_decl() {
           if (set.empty() && !visible_template(path))
             continue;
           if (fn) {
+            if (block_scope() && (scopes.back().has_alias(id) ||
+                                  scopes.back().vars.contains(id)))
+              diagnostic(loc, "conflicting using declaration for '" + id + "'",
+                         "E.decl.redefinition");
             scopes.back().using_functions[id].push_back(path);
           } else {
             auto add = [&](auto &sequence, auto items) {
@@ -1224,7 +1236,8 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                      "E.template.scope");
         if (decision || spec.is_static || spec.inline_decl || spec.constant ||
             spec.immediate || d.name.contains("::") ||
-            scopes.back().vars.contains(d.name))
+            scopes.back().vars.contains(d.name) ||
+            scopes.back().has_alias(d.name))
           diagnostic(d.loc, "invalid block-scope function declaration",
                      "E.decl.block");
         auto f = function(d, spec, false, false, true);

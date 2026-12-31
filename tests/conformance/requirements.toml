@@ -9589,3 +9589,27 @@ support = "partial"
 positive = ["templates/ordering-default-concept", "templates/ordering-default-requires", "templates/ordering-default-refine", "templates/ordering-default-variable-refine", "templates/ordering-default-conjunction", "templates/ordering-default-variable-conjunction", "templates/ordering-default-requires-refine", "templates/ordering-default-template-requires"]
 negative = ["diagnostics/ordering-default-same-concept", "diagnostics/ordering-default-missing-concept", "diagnostics/ordering-default-unrelated", "diagnostics/ordering-default-variable-unrelated", "diagnostics/ordering-default-same-requires", "diagnostics/ordering-default-same-expression", "diagnostics/ordering-default-weaker", "diagnostics/ordering-default-variable-weaker"]
 boundary = ["templates/ordering-default-true", "templates/ordering-default-predicate"]
+
+[block-alias-conflict]
+clause = "basic.scope.block"
+claim = "Reject collisions of block typedef-names, type and namespace aliases with functions and objects in either declaration order, while allowing matching typedefs and nested scopes."
+support = "partial"
+positive = ["language/block-lookup-same-typedef", "language/block-lookup-same-alias", "language/block-lookup-nested-function", "language/block-lookup-nested-alias"]
+negative = ["diagnostics/block-lookup-alias-function", "diagnostics/block-lookup-function-alias", "diagnostics/block-lookup-alias-object", "diagnostics/block-lookup-typedef-function", "diagnostics/block-lookup-typedef-object", "diagnostics/block-lookup-record-function", "diagnostics/block-lookup-function-record", "diagnostics/block-lookup-enum-function", "diagnostics/block-lookup-enum-object", "diagnostics/block-lookup-pointer-function", "diagnostics/block-lookup-signature-function", "diagnostics/block-lookup-function-decltype", "diagnostics/block-lookup-signature-reverse", "diagnostics/block-lookup-function-typedef", "diagnostics/block-lookup-object-alias", "diagnostics/block-lookup-grouped-function", "diagnostics/block-lookup-grouped-empty", "diagnostics/block-lookup-grouped-array", "diagnostics/block-lookup-namespace-function", "diagnostics/block-lookup-function-namespace", "diagnostics/block-lookup-namespace-object"]
+boundary = ["language/block-lookup-nested-record", "language/block-lookup-nested-namespace"]
+
+[block-tag-hiding]
+clause = "basic.lookup.elab"
+claim = "Distinguish class and enum tags from typedef-names that denote the same type in block scope, including hidden tags, repeated declarations and elaborated type lookup."
+support = "partial"
+positive = ["language/block-lookup-tag-function", "language/block-lookup-function-tag", "language/block-lookup-incomplete-object", "language/block-lookup-function-incomplete", "language/block-lookup-enum-tag-function", "language/block-lookup-function-enum-tag", "language/block-lookup-enum-tag-object", "language/block-lookup-grouped-tag", "language/block-lookup-hidden-object", "language/block-lookup-hidden-function"]
+negative = ["diagnostics/block-lookup-ordinary-object", "diagnostics/block-lookup-tag-typedef-function", "diagnostics/block-lookup-tag-typedef-variable", "diagnostics/block-lookup-tag-alias-function", "diagnostics/block-lookup-tag-alias-variable", "diagnostics/block-lookup-new-tag-function", "diagnostics/block-lookup-enum-alias-function", "diagnostics/block-lookup-enum-alias-variable", "diagnostics/block-lookup-elaborated-alias", "diagnostics/block-lookup-elaborated-enum"]
+boundary = ["language/block-lookup-repeated-tag", "language/block-lookup-new-tag", "language/block-lookup-repeated-enum"]
+
+[block-using-hiding]
+clause = "namespace.udecl"
+claim = "Retain the distinction between a tag, a typedef-name and an ordinary declaration when a block using-declaration imports them into a scope containing another declaration."
+support = "partial"
+positive = ["language/block-lookup-imported-tag-function", "language/block-lookup-function-imported-tag", "language/block-lookup-imported-tag-object", "language/block-lookup-imported-elaborated", "language/block-lookup-imported-elaborated-enum", "language/block-lookup-imported-enum-object", "language/block-lookup-imported-overload"]
+negative = ["diagnostics/block-lookup-imported-alias-function", "diagnostics/block-lookup-function-imported-alias", "diagnostics/block-lookup-imported-alias-object", "diagnostics/block-lookup-imported-record-function", "diagnostics/block-lookup-imported-record-object", "diagnostics/block-lookup-imported-record-elab", "diagnostics/block-lookup-imported-function-object", "diagnostics/block-lookup-imported-object-function", "diagnostics/block-lookup-imported-same-function", "diagnostics/block-lookup-imported-same-object", "diagnostics/block-lookup-imported-hidden-tag", "diagnostics/block-lookup-imported-hidden-enum"]
+boundary = ["language/block-lookup-imported-typed", "language/block-lookup-imported-inner"]
