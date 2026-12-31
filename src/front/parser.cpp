@@ -501,6 +501,11 @@ vector<string> Parser::paths(const string &name, bool as_template,
           append(path);
         break;
       }
+  // [basic.lookup.unqual] Within a qualified member friend's
+  // parameter list or conversion type, search the nominated class
+  // (including its bases) before the lexical scope of the grant.
+  if (friend_class && owner && owner != friend_class && !name.contains("::"))
+    append(owner->name + "::" + name);
   string base = friend_class ? friend_class->name : scope_name();
   while (!base.empty()) {
     if (ctx.modules && ctx.namespaces.contains(base))
@@ -863,6 +868,10 @@ string Parser::qualified_id(bool ops, Record *object, MemberId *member,
                                                     : type->plain->name;
     }
     if (pos == stop || (is("::") && is("*", 1)) || !take("::")) {
+      // A caller parsing a qualified declarator can leave the final
+      // :: and the special member name for its own grammar.
+      if (pos == stop && is("::") && !type && check_qualifier)
+        require_type_access(name, part.loc);
       if (member)
         member->dependent_qualifier = dependent_scope;
       break;

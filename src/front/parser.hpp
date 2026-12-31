@@ -459,6 +459,7 @@ class Parser {
   Vars parameters(bool &variadic, bool type_only = true);
   Ty record(SpecifierUse use);
   Spec member_specifiers();
+  bool qualified_special_member(Spec spec, size_t start);
   void conversion_declaration(Spec spec, size_t start);
   bool abbreviated_declaration(const Declarator &d, const Spec &spec,
                                size_t start);

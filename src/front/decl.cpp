@@ -818,99 +818,110 @@ void Parser::item(bool direct_linkage) {
   if ((is("module") || is("import")) && !lookup_type(peek().text))
     diagnostic(peek().loc, "module directive requires global namespace scope",
                "E.module.scope");
-  // A constructor or destructor defined outside its class has no return
-  // type. Resolve the qualifier before entering the member parameter scope.
   if (!owner) {
-    size_t start = pos;
     Spec spec;
     spec.attrs = prefix;
-    while (is("constexpr") || is("consteval") || is("inline") ||
-           special_member_declspec()) {
-      if (special_member_declspec()) {
-        windows_declspec(spec);
-        continue;
-      }
-      auto token = pop();
-      spec.inline_decl |= token.is("inline");
-      spec.constant |= token.is("constexpr");
-      spec.immediate |= token.is("consteval");
-    }
-    // Find the terminal qualifier without instantiating a return type
-    // in an ordinary declaration. A specialization such as A<int>::A
-    // uses the injected name, without repeating the template arguments.
-    for (size_t i = size_t(is("::")); peek(i).id();) {
-      auto sep = is("<", i + 1)    ? following_scope(i + 1)
-                 : is("::", i + 1) ? i + 1
-                                   : 0;
-      if (!sep)
-        break;
-      bool dtor = is("~", sep + 1);
-      bool conversion =
-          is("operator", sep + 1) &&
-          (peek(sep + 2).id() || is("::", sep + 2) || is("[:", sep + 2));
-      const auto qualifier_begin = pos;
-      if (!conversion &&
-          !(is("(", sep + 2 + dtor) && peek(sep + 1 + dtor).id())) {
-        i = sep + 1;
-        continue;
-      }
-      auto loc = peek().loc;
-      auto qualifier =
-          qualified_id(false, nullptr, nullptr, nullptr, pos + sep);
-      need("::");
-      auto scope = lookup_type(qualifier, false, nullptr, LookupKind::TypeOnly);
-      // A typedef-name can qualify a constructor, but the final name
-      // must be the injected class name. A different terminal identifier
-      // can also start a parenthesized declarator after a return type.
-      if (!conversion && !dtor) {
-        if (!scope || !scope->object())
-          break;
-        auto injected = unqualified(scope->plain->name);
-        if (!is(injected.substr(0, injected.find('<'))) && !is(injected)) {
-          if (is(tokens[qualifier_begin + i].text))
-            diagnostic(peek().loc, "expected the injected class name",
-                       "E.member.definition");
-          break;
-        }
-      }
-      if (scope && scope->object())
-        complete_class(scope, loc);
-      if (!scope || !scope->object() || !scope->record->complete)
-        diagnostic(loc, "expected a complete class", "E.member.definition");
-      if (specialization.empty() && !encloses_namespace(scope->plain->name))
-        diagnostic(loc, "definition outside an enclosing namespace",
-                   "E.member.definition");
-      owner = scope->record;
-      if (conversion)
-        conversion_declaration(spec, start);
-      else {
-        if (dtor) {
-          need("~");
-          auto name = unqualified(scope->plain->name);
-          if (!is(name.substr(0, name.find('<'))) && !is(name) &&
-              !is(tokens[qualifier_begin + i].text))
-            diagnostic(peek().loc, "destructor name does not match the class",
-                       "E.member.definition");
-        }
-        pop();
-        need("(");
-        auto name =
-            owner->name + (dtor ? "::~" : "::") + unqualified(owner->name);
-        Declarator d{ty[K::Void], name, loc};
-        d.params = parameters(d.variadic);
-        if (dtor || !abbreviated_declaration(d, spec, start))
-          function(d, spec, !dtor, dtor);
-      }
-      owner = nullptr;
+    if (qualified_special_member(std::move(spec), pos))
       return;
-    }
-    pos = start;
   }
   if (((peek().id() && is("(", 1)) || is("explicit")) && deduction_guide()) {
     prefix.check();
     return;
   }
   declaration(true, false, false, std::move(prefix), direct_linkage);
+}
+// Qualified constructors, destructors and conversion functions have no
+// leading return type. Resolve the qualifier before entering parameter
+// scope, for both out-of-class definitions and friend declarations.
+bool Parser::qualified_special_member(Spec spec, size_t start) {
+  auto initial = pos;
+  while (is("constexpr") || is("consteval") || is("inline") ||
+         special_member_declspec()) {
+    if (special_member_declspec()) {
+      windows_declspec(spec);
+      continue;
+    }
+    auto token = pop();
+    spec.inline_decl |= token.is("inline");
+    spec.constant |= token.is("constexpr");
+    spec.immediate |= token.is("consteval");
+  }
+  // Find the terminal qualifier without instantiating a return type
+  // in an ordinary declaration. A specialization such as A<int>::A
+  // uses the injected name, without repeating the template arguments.
+  for (size_t i = size_t(is("::")); peek(i).id();) {
+    auto sep = is("<", i + 1)    ? following_scope(i + 1)
+               : is("::", i + 1) ? i + 1
+                                 : 0;
+    if (!sep)
+      break;
+    bool dtor = is("~", sep + 1);
+    bool conversion =
+        is("operator", sep + 1) &&
+        (peek(sep + 2).id() || is("::", sep + 2) || is("[:", sep + 2));
+    const auto qualifier_begin = pos;
+    if (!conversion &&
+        !(is("(", sep + 2 + dtor) && peek(sep + 1 + dtor).id())) {
+      i = sep + 1;
+      continue;
+    }
+    auto loc = peek().loc;
+    auto qualifier = qualified_id(false, nullptr, nullptr, nullptr, pos + sep,
+                                  {}, IdContext::Declarator);
+    need("::");
+    auto scope = lookup_type(qualifier, false, nullptr, LookupKind::TypeOnly);
+    // A typedef-name can qualify a constructor, but the final name
+    // must be the injected class name. A different terminal identifier
+    // can also start a parenthesized declarator after a return type.
+    if (!conversion && !dtor) {
+      if (!scope || !scope->object())
+        break;
+      auto injected = unqualified(scope->plain->name);
+      if (!is(injected.substr(0, injected.find('<'))) && !is(injected)) {
+        if (is(tokens[qualifier_begin + i].text))
+          diagnostic(peek().loc, "expected the injected class name",
+                     "E.member.definition");
+        break;
+      }
+    }
+    if (scope && scope->object())
+      complete_class(scope, loc);
+    if (!scope || !scope->object() || !scope->record->complete)
+      diagnostic(loc, "expected a complete class", "E.member.definition");
+    if (!spec.friend_decl && specialization.empty() &&
+        !encloses_namespace(scope->plain->name))
+      diagnostic(loc, "definition outside an enclosing namespace",
+                 "E.member.definition");
+    if (spec.friend_decl &&
+        (spec.is_virtual || spec.explicit_ctor || spec.dll != DllStorage::None))
+      diagnostic(loc, "invalid specifier on a qualified friend",
+                 "E.friend.function");
+    owner = scope->record;
+    if (conversion)
+      conversion_declaration(spec, start);
+    else {
+      if (dtor) {
+        need("~");
+        auto name = unqualified(scope->plain->name);
+        if (!is(name.substr(0, name.find('<'))) && !is(name) &&
+            !is(tokens[qualifier_begin + i].text))
+          diagnostic(peek().loc, "destructor name does not match the class",
+                     "E.member.definition");
+      }
+      pop();
+      need("(");
+      auto name =
+          owner->name + (dtor ? "::~" : "::") + unqualified(owner->name);
+      Declarator d{ty[K::Void], name, loc};
+      d.params = parameters(d.variadic);
+      if (dtor || !abbreviated_declaration(d, spec, start))
+        function(d, spec, !dtor, dtor);
+    }
+    owner = nullptr;
+    return true;
+  }
+  pos = initial;
+  return false;
 }
 bool Parser::abbreviated_declaration(const Declarator &d, const Spec &spec,
                                      size_t start) {
@@ -2382,9 +2393,10 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     // outside the class can omit the static, access and virtual specifiers
     // encoded in its declaration's decorated name. Compare the signature
     // below before adopting that name.
-    bool ordinary_member =
-        external_member && current.owner && !current.function_template &&
-        !prev->function_template && !current.constrained && !prev->constrained;
+    bool ordinary_member = (external_member || spec.friend_decl) &&
+                           current.owner && !current.function_template &&
+                           !prev->function_template && !current.constrained &&
+                           !prev->constrained;
     if (!ordinary_member &&
         (current.instantiated || prev->instantiated ||
          current.explicit_specialization || prev->explicit_specialization) &&
@@ -2448,6 +2460,9 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                    "E.class.ref");
       continue;
     }
+    if (current.owner && (prev->ctor != ctor || prev->dtor != dtor))
+      diagnostic(d.loc, "a constructor or destructor cannot have a return type",
+                 "E.member.definition");
     if (ctx.modules && !block && !current.owner && !current.instantiated &&
         !prev->instantiated && !current.explicit_specialization)
       same_module_entity(current.name, prev->name, ctx.global_attachment(*prev),
@@ -2631,7 +2646,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
                  "its first declaration",
                  "E.contract.function");
     if (current.owner && current.owner->complete && d.name.contains("::") &&
-        (!current.instantiated || external_member))
+        (!current.instantiated || external_member || spec.friend_decl))
       diagnostic(d.loc, "no matching declaration for '" + d.name + "'",
                  "E.member.definition");
     if ((current.c_link && std::ranges::any_of(set, &Function::c_link)) ||

@@ -9724,3 +9724,35 @@ support = "partial"
 positive = ["templates/attribute-local-for-init", "templates/attribute-local-if-init", "templates/attribute-local-switch-init", "templates/attribute-local-condition", "templates/attribute-local-block", "templates/attribute-local-redeclare", "templates/attribute-local-array", "templates/attribute-local-class", "templates/attribute-local-qualified", "templates/attribute-local-template-id", "templates/attribute-local-const-pointer", "templates/attribute-local-decltype", "templates/attribute-local-structured"]
 negative = ["diagnostics/attribute-local-escaped", "diagnostics/attribute-local-no-args", "diagnostics/attribute-local-shadow-parameter", "diagnostics/attribute-local-unused-shadow", "diagnostics/attribute-local-unused-lookup"]
 boundary = ["templates/attribute-local-static", "templates/attribute-local-lambda", "templates/attribute-local-successive", "templates/attribute-local-uninstantiated"]
+
+[friend-qualified-ctor-dtor]
+clause = "class.friend"
+claim = "Match a qualified friend constructor or destructor to a prior member and grant access only to that member."
+support = "partial"
+positive = ["language/qualified-grant-ctor", "language/qualified-grant-converting", "language/qualified-grant-copy", "language/qualified-grant-move", "language/qualified-grant-dtor", "language/qualified-grant-virtual", "language/qualified-grant-throws", "language/qualified-grant-dependent", "language/qualified-grant-constexpr-ctor", "language/qualified-grant-constexpr-dtor"]
+negative = ["diagnostics/qualified-grant-dtor-name", "diagnostics/qualified-grant-dtor-result", "diagnostics/qualified-grant-dtor-args", "diagnostics/qualified-grant-ctor-result", "diagnostics/qualified-grant-ctor-match", "diagnostics/qualified-grant-inaccessible-dtor", "diagnostics/qualified-grant-inaccessible-ctor", "diagnostics/qualified-grant-ctor-body", "diagnostics/qualified-grant-dtor-body", "diagnostics/qualified-grant-other-ctor", "diagnostics/qualified-grant-other-member"]
+boundary = ["language/qualified-grant-global-dtor", "language/qualified-grant-global-ctor", "language/qualified-grant-result", "language/qualified-grant-nested-friend", "language/qualified-grant-assign"]
+
+[friend-qualified-conversion]
+clause = "class.conv.fct"
+claim = "Resolve a qualified conversion-function-id in a friend declaration and preserve the selected conversion type and object qualifiers."
+support = "partial"
+positive = ["language/qualified-grant-conversion", "language/qualified-grant-explicit", "language/qualified-grant-pointer", "language/qualified-grant-nested-result", "language/qualified-grant-dependent-result", "language/qualified-grant-constexpr-result"]
+negative = ["diagnostics/qualified-grant-other-result", "diagnostics/qualified-grant-other-cv", "diagnostics/qualified-grant-inaccessible-result", "diagnostics/qualified-grant-args", "diagnostics/qualified-grant-cv", "diagnostics/qualified-grant-type", "diagnostics/qualified-grant-body"]
+boundary = ["language/qualified-grant-global-conv", "language/qualified-grant-plus"]
+
+[friend-member-lookup-context]
+clause = "basic.lookup.unqual"
+claim = "Search the class of a qualified friend member before the lexical context, and check suffix types with the member access context."
+support = "partial"
+positive = ["language/qualified-grant-ctor-lookup", "language/qualified-grant-method-lookup", "language/qualified-grant-conv-lookup", "language/qualified-grant-sibling", "language/qualified-grant-ctor-own-type", "language/qualified-grant-method-own-type", "language/qualified-grant-conv-own-type", "language/qualified-grant-fallback", "language/qualified-grant-prior", "language/qualified-grant-protected", "language/qualified-grant-private-base"]
+negative = ["diagnostics/qualified-grant-private-fallback", "diagnostics/qualified-grant-conv-fallback", "diagnostics/qualified-grant-hidden-global", "diagnostics/qualified-grant-hidden-method", "diagnostics/qualified-grant-missing-result", "diagnostics/qualified-grant-private-method"]
+boundary = ["language/qualified-grant-granted", "language/qualified-grant-global-fallback", "language/qualified-grant-enclosing"]
+
+[special-member-nested-access]
+clause = "class.access"
+claim = "Distinguish a special member definition in its own nested class context from an unrelated friend or ordinary declaration naming a private nested type."
+support = "partial"
+positive = ["language/qualified-grant-private-ctor", "language/qualified-grant-private-dtor", "language/qualified-grant-private-conv", "language/qualified-grant-private-copy", "language/qualified-grant-private-default"]
+negative = ["diagnostics/qualified-grant-hidden-grant", "diagnostics/qualified-grant-hidden-use", "diagnostics/qualified-grant-hidden-return", "diagnostics/qualified-grant-hidden-alias", "diagnostics/qualified-grant-hidden-dtor-alias", "diagnostics/qualified-grant-hidden-outer"]
+boundary = ["language/qualified-grant-exposed", "language/qualified-grant-private-shallow"]

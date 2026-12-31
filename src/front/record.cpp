@@ -606,15 +606,26 @@ void Parser::record_body(Record *r) {
     auto spec = member_specifiers();
     spec.attrs = prefix;
     if (is("friend")) {
-      if (saved == pos && friend_type(*r)) {
-        prefix.check();
-        continue;
-      }
-      pos = saved;
       auto saved_friend = friend_class;
       friend_class = r;
       owner = nullptr;
-      declaration(true, false, false, std::move(prefix));
+      spec.friend_decl = true;
+      auto keyword = pos++;
+      if (!qualified_special_member(std::move(spec), saved)) {
+        // A qualified type in an ordinary friend declaration can share
+        // the same prefix. Replay it in the declaring class's scope.
+        pos = keyword;
+        owner = r;
+        friend_class = saved_friend;
+        if (saved == pos && friend_type(*r)) {
+          prefix.check();
+          continue;
+        }
+        pos = saved;
+        friend_class = r;
+        owner = nullptr;
+        declaration(true, false, false, std::move(prefix));
+      }
       owner = r;
       friend_class = saved_friend;
       continue;

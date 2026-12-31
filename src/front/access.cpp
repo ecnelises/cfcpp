@@ -343,7 +343,15 @@ void Parser::require_type_access(const string &name, const Loc &loc,
            (lookup_record && lookup_record != declaring)))
         specifier_access->push_back(
             {declaring, access, path, loc, lookup_record});
-      else
+      else if (friend_class && owner && owner != friend_class) {
+        // [class.access.general] Types in the suffix use the context
+        // of the nominated member. The grant itself is still checked
+        // in the befriending class when the function is matched.
+        Parser member(ctx, {});
+        member.owner = owner;
+        member.require_access(declaring, access, path, loc, nullptr,
+                              lookup_record);
+      } else
         require_access(declaring, access, path, loc, nullptr, lookup_record);
     }
     break;
