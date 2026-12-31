@@ -750,26 +750,10 @@ bool Parser::dependent_qualifier(size_t first, size_t last, Ty type,
   if (!unqualified_name || !owner)
     return false;
   auto &name = tokens[first].text;
-  // A class alias can refer to a template parameter, including through
-  // a preceding alias in this class or one of its enclosing classes.
+  // fixed_type_tokens already followed block and enclosing class aliases.
   for (auto it = scopes.rbegin(); it != scopes.rend(); ++it)
     if (it->names.contains(name))
       return false;
-  auto alias = name;
-  for (auto r = owner; r; r = r->enclosing) {
-    auto it = ctx.declarations.member_patterns.find(r);
-    if (it == ctx.declarations.member_patterns.end())
-      continue;
-    for (auto p = it->second.rbegin(); p != it->second.rend(); ++p) {
-      if (p->variable || p->name != alias)
-        continue;
-      if (std::ranges::any_of(p->type, &Token::template_parameter))
-        return true;
-      if (p->type.size() != 1)
-        return false;
-      alias = p->type.front().text;
-    }
-  }
   // A sibling class of a class template depends on its specialization
   // and is outside the chain of current instantiations.
   if (!enclosing(target) && target->enclosing && enclosing(target->enclosing) &&

@@ -592,7 +592,7 @@ Vars Parser::parameters(bool &variadic, bool type_only) {
       reflections(ctx).parameter_annotations[v] =
           std::exchange(annotations, {});
     v->object_parameter = object;
-    if (definition_epoch() && !owner && !friend_class)
+    if (definition_epoch() && !friend_class)
       v->nondependent_type = fixed_type_tokens(first, pos);
     declare(v);
     params.push_back(v);

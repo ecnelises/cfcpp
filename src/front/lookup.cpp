@@ -837,24 +837,91 @@ struct Associations {
 } // namespace
 
 namespace {
+// [temp.dep.type] Substitution has already replaced the member aliases
+// of the enclosing classes. Follow their original declarations in reverse
+// order, including dependencies nested inside other template-ids.
+bool dependent_class_alias(const DeclarationIndex &index, const Record *owner,
+                           string_view name) {
+  std::unordered_set<string_view> referenced;
+  for (auto r = owner; r; r = r->enclosing) {
+    auto it = index.member_patterns.find(r);
+    if (it == index.member_patterns.end())
+      continue;
+    for (auto p = it->second.rbegin(); p != it->second.rend(); ++p) {
+      if (p->variable)
+        continue;
+      if (!name.empty() && name == p->name)
+        name = {};
+      else if (!referenced.erase(p->name))
+        continue;
+      for (size_t i = 0; i < p->type.size(); ++i) {
+        auto &t = p->type[i];
+        if (t.dependent_component())
+          return true;
+        if (t.id() && (!i || !p->type[i - 1].is("::")))
+          referenced.insert(t.text);
+      }
+      if (referenced.empty())
+        return false;
+    }
+  }
+  return false;
+}
+
 // [temp.dep.expr] A block alias can name an earlier alias of a
 // parameter. Consult the nearest binding for a written unqualified name.
 bool fixed_components(std::span<const Token> tokens,
-                      const vector<Scope> &scopes, bool deduced = false) {
+                      const vector<Scope> &scopes, bool in_template,
+                      const DeclarationIndex &index, const Record *owner,
+                      bool deduced = false) {
+  // A decltype-specifier inside a template-id can name a fixed type.
+  // Inspect its operand in the original scopes. A parameter or a local
+  // with dependent type can still look concrete after substitution.
+  size_t operand = 0;
   for (size_t i = 0; i < tokens.size(); ++i) {
     auto &token = tokens[i];
+    if (token.is("decltype") && !token.template_parameter &&
+        i + 1 < tokens.size() && tokens[i + 1].is("(")) {
+      ++operand;
+      ++i;
+      continue;
+    }
+    if (operand) {
+      if (token.is("("))
+        ++operand;
+      else if (token.is(")"))
+        --operand;
+      else if (in_template && token.is("this"))
+        return false;
+    }
     if (token.dependent_component() && !(deduced && token.is("auto")))
       return false;
     if (!token.id() || (i && tokens[i - 1].is("::")))
       continue;
+    bool bound = false;
     for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
+      if (operand && in_template) {
+        auto v = it->vars.find(token.text);
+        if (v != it->vars.end()) {
+          auto *var = v->second;
+          if (!var->nondependent_type && (var->storage == Storage::Local ||
+                                          var->storage == Storage::Parameter))
+            return false;
+          bound = true;
+          break;
+        }
+      }
       if (!it->names.contains(token.text))
         continue;
       if (std::ranges::find(it->dependent_aliases, token.text) !=
           it->dependent_aliases.end())
         return false;
+      bound = true;
       break;
     }
+    if (in_template && owner && !bound &&
+        dependent_class_alias(index, owner, token.text))
+      return false;
   }
   return true;
 }
@@ -862,7 +929,8 @@ bool fixed_components(std::span<const Token> tokens,
 
 bool Parser::fixed_type_tokens(size_t first, size_t last, bool deduced) const {
   return fixed_components(std::span(tokens).subspan(first, last - first),
-                          scopes, deduced);
+                          scopes, definition_epoch() != 0, ctx.declarations,
+                          owner, deduced);
 }
 
 bool Parser::fixed_argument(Expr e) const {
@@ -899,7 +967,8 @@ bool Parser::fixed_argument(Expr e) const {
 bool Parser::fixed_call(const Args &args,
                         TemplateArguments explicit_list) const {
   for (auto &part : explicit_list.syntax)
-    if (!fixed_components(part, scopes))
+    if (!fixed_components(part, scopes, definition_epoch() != 0,
+                          ctx.declarations, owner))
       return false;
   return std::ranges::all_of(args, [&](Expr e) { return fixed_argument(e); });
 }

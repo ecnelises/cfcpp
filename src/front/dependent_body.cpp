@@ -27,7 +27,7 @@ void Parser::instantiate_parameters(
           ctx.variable(std::move(name), pt, tp.loc, Storage::Parameter);
       param->object_parameter = tp.is_object_param;
       param->nondependent_type =
-          !f.owner && tp.expansion.empty() && !tp.type.dependent(def);
+          tp.expansion.empty() && !tp.type.dependent(def);
       if (tp.default_value)
         defaults.emplace_back(param, tp.default_value);
       f.params.push_back(param);

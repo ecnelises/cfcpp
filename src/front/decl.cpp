@@ -1415,7 +1415,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
       }
     }
     auto v = ctx.variable(name, d.type, d.loc, storage);
-    bool fixed_local = !global && !field && !owner && definition_epoch() &&
+    bool fixed_local = !global && !field && definition_epoch() &&
                        fixed_type_tokens(type_start, first_declarator,
                                          d.type->placeholder()) &&
                        fixed_type_tokens(declarator_start, pos);
