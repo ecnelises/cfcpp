@@ -295,13 +295,29 @@ struct X64 : Encoder {
     get(v);
     return -1;
   }
-  void branch(int label, bool conditional = false) {
-    if (conditional)
-      bytes({0x0f, 0x85});
+  void branch(int label, int cc = -1) {
+    if (cc >= 0)
+      bytes({0x0f, 0x80u + unsigned(cc)});
     else
       out.u8(0xe9);
     branches.emplace_back(out.pos(), label);
     out.u32(0);
+  }
+  int next_label(size_t i) const {
+    const auto &code = frame.fn.code;
+    return i + 1 < code.size() && code[i + 1].op == Label ? code[i + 1].label()
+                                                          : 0;
+  }
+  void conditional(size_t index, int cc) {
+    const auto &test = frame.fn.code[index];
+    int next = next_label(index);
+    if (test.label() == next)
+      branch(test.extra, cc ^ 1); // the true path falls through
+    else {
+      branch(test.label(), cc);
+      if (test.extra != next)
+        branch(test.extra);
+    }
   }
   int skip(int cc) {
     out.u8(cc);
@@ -617,6 +633,91 @@ struct X64 : Encoder {
     literal(UINT64_MAX / 255, dx);
     bytes({0x48, 0x0f, 0xaf, 0xc2, 0x48, 0xc1, 0xe8, 56});
   }
+  // Group 1 immediate operations share their extension field with the
+  // high bits of the corresponding register-to-register opcode.
+  static int group(Op op) {
+    switch (op) {
+    case Add:
+      return 0;
+    case BitOr:
+      return 1;
+    case BitAnd:
+      return 4;
+    case Sub:
+      return 5;
+    case BitXor:
+      return 6;
+    default:
+      return 7; // CMP
+    }
+  }
+  static unsigned condition(Op op, Type t) {
+    constexpr unsigned sc[] = {4, 5, 12, 14, 15, 13}, uc[] = {4, 5, 2, 6, 7, 3};
+    return (sign(t) ? sc : uc)[op - Eq];
+  }
+  // The left operand is in RAX. Comparisons leave their result in flags.
+  void integer_binary(Op op, Type t, int right) {
+    const auto *def = recipe(right);
+    bool constant = def && def->op == Const;
+    auto value = constant ? normalize(def->imm, def->type) : uint64_t(0);
+    if (op == Shl || op == Shr) {
+      int ext = op == Shl ? 4 : sign(t) ? 7 : 5;
+      if (!constant)
+        get(right, cx);
+      bytes({0x48, constant ? 0xc1u : 0xd3u});
+      modrm(3, ext, ax);
+      if (constant)
+        out.u8(uint8_t(value));
+      return;
+    }
+    if (constant && !value && comparison(op)) {
+      bytes({0x48, 0x85, 0xc0}); // test rax,rax
+      return;
+    }
+    // Both short and long immediates are sign-extended. In particular,
+    // 0xffffffffu and -1 are different operands of a 64-bit comparison.
+    if (constant && op != Div && op != Mod &&
+        uint64_t(int64_t(int32_t(value))) == value) {
+      bool small = uint64_t(int64_t(int8_t(value))) == value;
+      out.u8(0x48);
+      if (op == Mul) {
+        out.u8(small ? 0x6b : 0x69);
+        modrm(3, ax, ax);
+      } else {
+        out.u8(small ? 0x83 : 0x81);
+        modrm(3, group(op), ax);
+      }
+      if (small)
+        out.u8(uint8_t(value));
+      else
+        out.u32(uint32_t(value));
+      return;
+    }
+    int src = frame.registers[right];
+    if (src < 0) {
+      src = cx;
+      get(right, src);
+    }
+    if (op == Div || op == Mod) {
+      if (sign(t))
+        bytes({0x48, 0x99}); // cqo
+      else
+        bytes({0x31, 0xd2}); // xor edx,edx
+      rex(true, 0, src);
+      out.u8(0xf7);
+      modrm(3, sign(t) ? 7 : 6, src);
+      if (op == Mod)
+        move_gp(ax, dx);
+    } else if (op == Mul) {
+      rex(true, ax, src);
+      bytes({0x0f, 0xaf});
+      modrm(3, ax, src);
+    } else {
+      rex(true, src, ax);
+      out.u8(8 * group(op) + 1);
+      modrm(3, src, ax);
+    }
+  }
   void arithmetic(const Inst &x) {
     int a = x.args[0];
     Type t = types[a];
@@ -637,8 +738,6 @@ struct X64 : Encoder {
       return;
     }
     get(a);
-    if (binary(x.op))
-      get(x.args[1], cx);
     switch (x.op) {
     case Neg:
       if (floating(t))
@@ -664,45 +763,11 @@ struct X64 : Encoder {
     case Not:
       bytes({0x48, 0xf7, 0xd0});
       break;
-    case Add:
-      bytes({0x48, 0x01, 0xc8});
+    default:
+      integer_binary(x.op, t, x.args[1]);
+      if (comparison(x.op))
+        bytes({0x0f, 0x90 + condition(x.op, t), 0xc0, 0x0f, 0xb6, 0xc0});
       break;
-    case Sub:
-      bytes({0x48, 0x29, 0xc8});
-      break;
-    case Mul:
-      bytes({0x48, 0x0f, 0xaf, 0xc1});
-      break;
-    case Div:
-    case Mod:
-      if (sign(t))
-        bytes({0x48, 0x99, 0x48, 0xf7, 0xf9});
-      else
-        bytes({0x31, 0xd2, 0x48, 0xf7, 0xf1});
-      if (x.op == Mod)
-        bytes({0x48, 0x89, 0xd0});
-      break;
-    case BitAnd:
-      bytes({0x48, 0x21, 0xc8});
-      break;
-    case BitOr:
-      bytes({0x48, 0x09, 0xc8});
-      break;
-    case BitXor:
-      bytes({0x48, 0x31, 0xc8});
-      break;
-    case Shl:
-      bytes({0x48, 0xd3, 0xe0});
-      break;
-    case Shr:
-      bytes({0x48, 0xd3, sign(t) ? 0xf8u : 0xe8u});
-      break;
-    default: {
-      constexpr unsigned sc[] = {4, 5, 12, 14, 15, 13},
-                         uc[] = {4, 5, 2, 6, 7, 3};
-      auto cc = (sign(t) ? sc : uc)[x.op - Eq];
-      bytes({0x48, 0x39, 0xc8, 0x0f, 0x90 + cc, 0xc0, 0x0f, 0xb6, 0xc0});
-    }
     }
     if (!comparison(x.op))
       extend(t);
@@ -796,10 +861,25 @@ struct X64 : Encoder {
     if (target.os == Target::Windows)
       image.unwind[start] = {out.pos() - start, uint32_t(frame.bytes)};
     arguments();
-    for (auto &x : frame.fn.code) {
+    const auto &code = frame.fn.code;
+    for (size_t i = 0; i < code.size(); ++i) {
+      const auto &x = code[i];
       note(x);
       if (x.dst && recipe(x.dst))
         continue;
+      // A scratch RAX home means the adjacent instruction is the only
+      // consumer. Branch directly on the integer comparison's flags.
+      if (comparison(x.op) && !floating(types[x.args[0]]) &&
+          frame.registers[x.dst] == ax && i + 1 < code.size() &&
+          code[i + 1].op == Branch && code[i + 1].args[0] == x.dst) {
+        get(x.args[0]);
+        Type t = types[x.args[0]];
+        integer_binary(x.op, t, x.args[1]);
+        ++i;
+        note(code[i]);
+        conditional(i, condition(x.op, t));
+        continue;
+      }
       switch (x.op) {
       case Nop:
       case Arg:
@@ -920,13 +1000,13 @@ struct X64 : Encoder {
         copy(x);
         break;
       case Jump:
-        branch(x.label());
+        if (x.label() != next_label(i))
+          branch(x.label());
         break;
       case Branch:
         get(x.args[0]);
         bytes({0x48, 0x85, 0xc0});
-        branch(x.label(), true);
-        branch(x.extra);
+        conditional(i, 5); // JNE
         break;
       case Breakpoint:
         out.u8(0xcc); // int3

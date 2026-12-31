@@ -835,6 +835,77 @@ int apply(Owner *object, int (Owner::*member)() const) {
                             tool("codegen", "-o", obj, input=json.dumps(module))
                             self.check_unwind(obj.read_bytes(), [frame])
 
+        def test_x64_integer_operands(self):
+            # Immediate encodings sign-extend both imm8 and imm32. Exercise
+            # both boundaries, a materialized comparison used more than
+            # once, and register/stack arguments of different widths.
+            source = """
+extern "C" {
+using U = unsigned long long;
+using I = long long;
+int equal(U a) { if (a == 0xffffffffULL) return 1; return 0; }
+int narrow(signed char a, unsigned short b, bool c, int d, unsigned e,
+           short f, float g, double h, long long i) {
+  return a == -1 && b == 65535 && c && d == -42 && e == 0x80000000u &&
+         f == -100 && g == -1.25f && h == 42.5 && i == -1;
+}
+int scaled(I a, I b) {
+  if (a > b) return 1;
+  if (b <= 3) return 2;
+  if (a >= 0) return 3;
+  return (a * -129 + b * 127 - 128) + ((a >> 3) < 0);
+}
+int count(U a, U b) {
+  int score = 0;
+  if (a < b) score += 1;
+  if (a <= 0x80000000ULL) score += 2;
+  if (a != 0xffffffffffffffffULL) score += 4;
+  if (b >= a) score += 8;
+  return score;
+}
+bool twice(U x) {
+  bool value = x != 127;
+  if (value) return x > 100;
+  return !value;
+}
+U bits(U a, U b) {
+  return ((a << 40) ^ (a >> 13) ^ (a & 0xffffffffULL) ^ (a | 0x80000000ULL)) +
+         ((b << a) ^ (a >> b)) + a * b + a / b + a % b;
+}
+int ratio(I x, I y) { return (x / y) * y + x % y; }
+}
+int main() {
+  volatile U k = 17, l = 11;
+  U a = k, b = l;
+  alignas(64) volatile int slot = 42;
+  if (slot != 42 || (reinterpret_cast<U>(&slot) & 63)) return 1;
+  if (!equal(0xffffffffULL) || equal(~0ULL)) return 2;
+  if (!narrow(-1, 65535, true, -42, 0x80000000u, -100, -1.25f, 42.5, -1)) return 3;
+  if (scaled(-9, 8) != 2050 || scaled(5, 4) != 1 || scaled(2, 3) != 2 ||
+      scaled(2, 4) != 3) return 4;
+  if (count(0, 1) != 15 || count(~0ULL, 0) != 0 || count(0x80000001ULL, 4) != 4) return 5;
+  if (!twice(127) || !twice(128) || twice(100)) return 6;
+  if (bits(a, b) != ((17ULL << 40) + 0x80000000ULL + (11ULL << 17) + 194)) return 7;
+  if (ratio(-43, 5) != -43 || ratio(43, -5) != 43) return 8;
+  return 42;
+}
+"""
+            host = host_target(tool)
+            with tempfile.TemporaryDirectory() as tmp:
+                for target in ("x86_64-linux", "x86_64-windows-gnu", "x86_64-windows-msvc"):
+                    native = runs_natively(host, target) or (
+                        host.startswith("x86_64-windows-") and "-windows-" in target)
+                    for level in ("-O0", "-O2"):
+                        with self.subTest(target=target, level=level):
+                            flags = ("--target=" + target, "-ffreestanding", level)
+                            obj = Path(tmp) / "operands.o"
+                            tool("", *flags, "-c", "-", "-o", obj, input=source)
+                            self.assertGreater(obj.stat().st_size, 0)
+                            if native:
+                                exe = Path(tmp) / "operands.exe"
+                                tool("", *flags, obj, "-o", exe)
+                                self.assertEqual(subprocess.run([exe], timeout=10).returncode, 42)
+
         def test_windows_x64_unwind(self):
             # Cover a saved RBP alone, both sides of the 128 and 512K
             # encoding thresholds and a probed frame in a separate COMDAT.
