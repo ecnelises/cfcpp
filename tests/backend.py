@@ -982,6 +982,63 @@ int main() {
                                 tool("", *flags, obj, "-o", exe)
                                 self.assertEqual(subprocess.run([exe], timeout=10).returncode, 42)
 
+        def test_x64_incoming_homes(self):
+            # Arguments are materialized at entry even if their Arg
+            # instructions are interleaved with normal instructions.
+            def arg(i):
+                return dict(op="arg", id=i + 1, type="u64", imm=i)
+
+            result = dict(op="ret", args=[1])
+            zero = dict(op="const", type="u64", id=2, imm=0)
+            cases = {
+                "leaf": (2, [arg(0), arg(1), dict(op="sub", type="u64", id=3, args=[1, 2]),
+                             dict(op="ret", args=[3])], 0),
+                "ignored": (3, [arg(0), arg(1), arg(2), result], 0),
+                "through_block": (1, [arg(0), dict(op="jump", imm=1),
+                                      dict(op="label", imm=1), result], 16),
+                "through_call": (1, [arg(0), dict(op="call", symbol="effect"), result], 48),
+                "call_operand": (1, [arg(0), dict(op="call", symbol="consume", args=[1]),
+                                     zero, dict(op="ret", args=[2])], 32),
+                "environment": (1, [arg(0), dict(op="fenv_set", args=[1]),
+                                    zero, dict(op="ret", args=[2])], 16),
+            }
+            with tempfile.TemporaryDirectory() as tmp:
+                obj = Path(tmp) / "incoming.obj"
+                for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
+                    for name, (n, code, size) in cases.items():
+                        with self.subTest(target=target, name=name):
+                            fn = dict(name=name, params=["u64"] * n, code=code, **{"return": "u64"})
+                            module = dict(format="cfcpp.ir/1", target=target, functions=[fn])
+                            tool("codegen", "-o", obj, input=json.dumps(module))
+                            self.check_unwind(obj.read_bytes(), [size])
+
+        def test_x64_incoming_execution(self):
+            self.check_x64_program("""
+extern "C" {
+using I = long long;
+using F = I (*)(I, I, I, I, I, I, I);
+I total(I a, I b, I c, I d, I e, I f, I g) {
+  return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7;
+}
+I relay(F fn, I x) { return fn(1, 2, x, x, 5, 6, x); }
+I late(F fn, I x, I y) { return fn(y, y, y, y, y, y, y) + x; }
+I stack(int, int, int, int, int, int, signed char x, unsigned short y) {
+  return y - x;
+}
+I wide(I a, I b, I c, I d) { return total(d, c, b, a, a, b, c); }
+I order(I a, I b) {
+  volatile I v = a + 3;
+  return v * 2 - b;
+}
+}
+int main() {
+  if (relay(total, 3) != 108 || late(total, 10, 2) != 66) return 1;
+  if (stack(0, 0, 0, 0, 0, 0, -1, 65535) != 65536) return 2;
+  if (wide(1, 2, 3, 4) != 58 || order(21, 6) != 42) return 3;
+  return 42;
+}
+""")
+
         def test_windows_x64_unwind(self):
             # Cover a saved RBP alone, both sides of the 128 and 512K
             # encoding thresholds and a probed frame in a separate COMDAT.

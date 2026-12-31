@@ -20,10 +20,16 @@ void Frame::assign_x64(const vector<int> &last, const vector<bool> &permanent) {
     if (x.op == FenvSet)
       memory_only[x.args[0]] = true;
   int fence = int(code.size());
+  int entry_end = fence;
   int next[] = {fence, fence, fence, fence};
   for (int i = fence - 1; i >= 0; --i) {
     const auto &x = code[i];
     int v = x.dst;
+    if (x.op == Arg && last[v] < 0) {
+      // No read requires a home or an incoming copy.
+      registers[v] = 0;
+      continue;
+    }
     if ((x.op == Const && !floating(x.type) && !memory_only[v]) ||
         (x.op == Alloc && x.extra <= 16)) {
       rematerialize[v] = i;
@@ -61,6 +67,9 @@ void Frame::assign_x64(const vector<int> &last, const vector<bool> &permanent) {
     // These sequences use the scratch registers, rely on a memory
     // operand, or allow control to return from a different frame.
     switch (x.op) {
+    case Label:
+      entry_end = i;
+      break;
     case Call:
     case Indirect:
     case Copy:
@@ -76,6 +85,30 @@ void Frame::assign_x64(const vector<int> &last, const vector<bool> &permanent) {
     default:
       break;
     }
+  }
+  // Arg instructions may be interleaved with other code, but the ABI
+  // inputs are all copied in the prologue. Their intervals therefore
+  // begin before instruction zero. R10 and R11 hold no incoming values
+  // on either x64 ABI and survive up to the first call's argument setup.
+  if (fence < int(code.size())) {
+    const auto &stop = code[fence];
+    if ((stop.op == Call || stop.op == Indirect) &&
+        !stop.vector_call.register_result())
+      ++fence;
+  }
+  for (int i = 0; i < entry_end && i < fence; ++i) {
+    const auto &x = code[i];
+    if (x.op != Arg || floating(x.type) || incoming.args[x.imm].lanes)
+      continue;
+    int v = x.dst, end = last[v];
+    if (end < 0 || end >= entry_end || end >= fence || memory_only[v])
+      continue;
+    for (int reg = 10; reg < 12; ++reg)
+      if (end <= next[reg - 8]) {
+        registers[v] = int8_t(reg);
+        next[reg - 8] = -1;
+        break;
+      }
   }
 }
 
@@ -169,11 +202,11 @@ struct X64 : Encoder {
     else
       stack(true, reg, frame.value[v]);
   }
-  void save(int v) {
+  void save(int v, int reg = ax) {
     if (frame.registers[v] >= 0)
-      move_gp(frame.registers[v], ax);
+      move_gp(frame.registers[v], reg);
     else
-      stack(false, ax, frame.value[v]);
+      stack(false, reg, frame.value[v]);
   }
   void literal(uint64_t v, int reg = ax) {
     if (v <= UINT32_MAX) {
@@ -468,6 +501,8 @@ struct X64 : Encoder {
     }
     for (auto &x : frame.fn.code)
       if (x.op == Arg) {
+        if (frame.registers[x.dst] == ax)
+          continue;
         auto &p = frame.incoming.args[x.imm];
         int to = frame.value[x.dst];
         if (p.lanes) {
@@ -485,7 +520,7 @@ struct X64 : Encoder {
         } else if (p.reg == -1) {
           stack(true, ax, 16 + p.stack, bp);
           extend(x.type == Bool ? U8 : x.type);
-          stack(false, ax, to);
+          save(x.dst);
         } else if (p.fp && x.type == F32) {
           // MOVD clears the upper half for raw GP copies of float arguments.
           out.u8(0x66);
@@ -499,9 +534,9 @@ struct X64 : Encoder {
           // Neither ABI passes a scalar integer argument in RAX.
           move_gp(ax, p.reg);
           extend(x.type == Bool ? U8 : x.type);
-          stack(false, ax, to);
+          save(x.dst);
         } else
-          stack(false, p.reg, to);
+          save(x.dst, p.reg);
       }
   }
   void cpuid(const Inst &x) {
