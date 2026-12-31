@@ -10068,3 +10068,11 @@ support = "partial"
 positive = ["language/enum-object-member", "language/enum-object-base", "language/enum-object-alias"]
 negative = ["diagnostics/enum-object-outsider", "diagnostics/enum-object-foreign", "diagnostics/enum-object-missing", "diagnostics/enum-object-access", "diagnostics/enum-object-private", "diagnostics/enum-object-scoped"]
 boundary = ["language/enum-object-diamond", "language/enum-object-evaluation", "language/enum-object-instantiated", "language/enum-object-protected"]
+
+[call-object-conversions]
+clause = "over.call.object"
+claim = "Include non-explicit conversions to function pointers, function references and references to function pointers when ranking object calls, including eligible inherited conversions and ordinary call operators."
+support = "partial"
+positive = ["language/surrogate-call-pointer", "language/surrogate-call-function", "language/surrogate-call-pointer-reference", "language/surrogate-call-inherit", "language/surrogate-call-rank", "language/surrogate-call-member"]
+negative = ["diagnostics/surrogate-call-crossed", "diagnostics/surrogate-call-explicit", "diagnostics/surrogate-call-deleted", "diagnostics/surrogate-call-access", "diagnostics/surrogate-call-duplicate", "diagnostics/surrogate-call-member-name"]
+boundary = ["language/surrogate-call-order", "language/surrogate-call-constant", "language/surrogate-call-virtual", "language/surrogate-call-constraints", "language/surrogate-call-ref-qualifier", "language/surrogate-call-result"]

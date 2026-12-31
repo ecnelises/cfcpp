@@ -1150,11 +1150,16 @@ Parser::Selection Parser::best_overload(const Overloads &set, const Args &args,
     b.loss = "conversion-sequence";
     bool less = false;
     for (size_t i = 0; i < a.score.size(); ++i) {
-      // No conversion sequence exists for a static member's object.
+      // [over.ics.scs] A static member's implicit object conversion
+      // ties other standard sequences and beats a user-defined one.
       bool comparing_object = object && i == 0;
       if (comparing_object && !conversion_target &&
-          (!a.receiver || !b.receiver))
+          (!a.receiver || !b.receiver)) {
+        if (a.score[i] >= 4)
+          return false;
+        less |= b.score[i] >= 4;
         continue;
+      }
       auto operand =
           comparing_object ? object : args[i - size_t(object != nullptr)];
       auto unqualified = [&](const Match &m) {
@@ -1396,6 +1401,33 @@ Expr Parser::form_call(Function *f, Args args, Expr object, Loc loc,
   call_result(*e, f->ctor ? f->owner->type : f->result);
   return e;
 }
+namespace {
+// [over.call.object] A surrogate participates in overload resolution as
+// a free function. Its first parameter represents conversion of the
+// object. Only the selected conversion and indirect call enter the AST.
+struct SurrogateCall {
+  Function *source;
+  Function candidate;
+  vector<Variable> parameters;
+
+  SurrogateCall(SurrogateCall &&) = default;
+  SurrogateCall(Function &conversion, Ty signature) : source(&conversion) {
+    candidate.name = conversion.name;
+    candidate.loc = conversion.loc;
+    candidate.result = signature->elem;
+    candidate.variadic = signature->variadic;
+    parameters.resize(signature->params.size() + 1);
+    parameters.front().type = conversion.result;
+    for (size_t i = 0; i < signature->params.size(); ++i)
+      parameters[i + 1].type = signature->params[i];
+    for (auto &parameter : parameters) {
+      parameter.storage = Storage::Parameter;
+      candidate.params.push_back(&parameter);
+    }
+  }
+};
+} // namespace
+
 Expr Parser::call(Expr callee, Args args, Loc loc,
                   const vector<TemplateArgument> *resolved) {
   if (resolved) {
@@ -1411,6 +1443,35 @@ Expr Parser::call(Expr callee, Args args, Loc loc,
     };
     if (callee->kind != N::Function || !can_name_template())
       diagnostic(loc, "expected a function template-id", "E.template");
+  }
+  vector<SurrogateCall> surrogates;
+  if (callee->kind != N::Function && callee->type && callee->type->object()) {
+    for (auto method :
+         conversion_candidates(callee, nullptr, false, IntegralContext::None)) {
+      if (method->function_template)
+        continue;
+      Ty result = method->result;
+      auto type = result->ref() ? result->elem : result;
+      if (type->ptr())
+        type = type->elem;
+      if (type->k != K::Fn)
+        continue;
+      // A virtual base can be visited along several paths. Distinct
+      // conversion declarations can produce identical surrogate signatures.
+      if (method->accepts_implicit_object(callee) && eligible(method) &&
+          std::ranges::find(surrogates, method, &SurrogateCall::source) ==
+              surrogates.end())
+        surrogates.emplace_back(*method, type);
+    }
+    if (surrogates.empty())
+      callee = member(callee, "operator()", loc, false, false);
+    else {
+      auto record = callee->type->record;
+      auto owner = member_owner(record, "operator()", loc);
+      auto name = (owner ? owner : record)->name + "::operator()";
+      callee = ctx.make(N::Function, loc, nullptr, {callee}, name);
+      callee->access_through = record;
+    }
   }
   if (callee->kind == N::Function) {
     string name = callee->text;
@@ -1502,7 +1563,14 @@ Expr Parser::call(Expr callee, Args args, Loc loc,
                    "E.lookup.name");
       }
     }
+    for (auto &entry : surrogates)
+      set.push_back(&entry.candidate);
     auto chosen = resolve(set, args, object, loc, name, block, probe);
+    for (auto &entry : surrogates)
+      if (chosen == &entry.candidate) {
+        auto target = invoke(entry.source, {}, object, loc);
+        return call(target, std::move(args), loc);
+      }
     // Test the written arguments before conversions and default
     // arguments replace them. A containing call can itself need ADL.
     bool fixed = limit && !object && !chosen->owner && !spliced && !resolved &&
@@ -1529,10 +1597,6 @@ Expr Parser::call(Expr callee, Args args, Loc loc,
     }
     return result;
   }
-  if (callee->type && callee->type->object()) {
-    auto method = member(callee, "operator()", loc, false, false);
-    return call(method, std::move(args), loc);
-  }
   bool bound = callee->kind == N::MemberAccess && callee->type->k == K::Fn;
   if (!bound) {
     callee = decay(callee);
@@ -1544,8 +1608,9 @@ Expr Parser::call(Expr callee, Args args, Loc loc,
       (!type->variadic && args.size() != type->params.size()))
     diagnostic(loc, "wrong number of function pointer arguments");
   for (size_t i = 0; i < args.size(); ++i)
-    args[i] = i < type->params.size() ? initialize(type->params[i], args[i])
-                                      : default_promotion(args[i]);
+    args[i] = i < type->params.size()
+                  ? copy_initialize(type->params[i], args[i])
+                  : default_promotion(args[i]);
   args.insert(args.begin(), callee);
   Ty t = type->elem;
   if (!unevaluated) {
