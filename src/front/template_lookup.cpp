@@ -1,3 +1,5 @@
+#include "front/lexical.hpp"
+#include "front/match.hpp"
 #include "front/parser.hpp"
 #include "front/precedence.hpp"
 #include <algorithm>
@@ -515,11 +517,334 @@ void Parser::introduce_template_tags(Template &def, size_t body) {
   }
 }
 
+// [temp.dep] A fixed base participates in unqualified lookup at the
+// definition. A dependent base does not. Do not form a specialization
+// solely to check the body of a member that might never be instantiated.
+void Parser::definition_bases(const Template &def, View head,
+                              DefinitionClass &scope) const {
+  TemplateNesting nesting;
+  size_t i = 0;
+  for (; i < head.size(); ++i) {
+    if (head[i].is(":") && nesting.top_level())
+      break;
+    nesting.advance(head[i], head.first(i));
+  }
+  if (i == head.size())
+    return;
+  for (auto part : split_argument_views(head.subspan(i + 1))) {
+    while (!part.empty() &&
+           (part.front().is("virtual") || part.front().is("public") ||
+            part.front().is("private") || part.front().is("protected")))
+      part = part.subspan(1);
+    bool dependent = std::ranges::any_of(part, [&](const Token &t) {
+      return t.id() && (scope.names.contains(t.text) ||
+                        std::ranges::any_of(def.params, [&](const auto &p) {
+                          return p.name == t.text;
+                        }));
+    });
+    string path;
+    size_t n = 0;
+    while (n < part.size() &&
+           (part[n].is("::") || (part[n].id() && !keyword(part[n].text))))
+      path += part[n++].text;
+    if (dependent) {
+      // A template alias may discard its argument and denote a fixed
+      // base. Postpone lookup until the alias can be substituted.
+      if (!path.empty() && n < part.size() && part[n].is("<") &&
+          std::ranges::any_of(
+              type_templates(path, part[0].loc, LookupKind::TypeOnly),
+              [](const Template *t) { return t->alias; }))
+        scope.unresolved_base = true;
+      continue;
+    }
+    auto type = !path.empty() && n == part.size()
+                    ? lookup_type(path, false, nullptr, LookupKind::TypeOnly)
+                    : nullptr;
+    if (!type || !type->object() || !type->record->complete)
+      scope.unresolved_base = true;
+    else
+      scope.bases.push_back(type->record);
+  }
+}
+
+// [temp.res] An in-class definition sees later members, but a name local
+// to another function or nested class is not part of its lookup set.
+// Record declarations before checking any calls. This pass does not form
+// the class specialization or instantiate an unused member signature.
+Parser::DefinitionMembers
+Parser::definition_members(const Template &def, View head, View members) const {
+  DefinitionMembers found;
+  auto &scope = found.scope;
+  if (!head.empty() && head.front().is("template")) {
+    Template inner;
+    size_t used = 0;
+    if (parse_template_head(ctx, def, head, inner, used)) {
+      for (auto &p : inner.params)
+        scope.names[p.name] =
+            p.type ? DefinitionClass::TypeName : DefinitionClass::Other;
+      head = head.subspan(used);
+    }
+  }
+  definition_bases(def, head, scope);
+  auto name = unqualified(def.name);
+  // The injected-class-name is in scope before the enclosing template
+  // has been published to namespace lookup. Constructors leave it visible.
+  if (head.data() != def.body.data()) {
+    for (size_t k = 0; k + 1 < head.size() && !head[k].is(":"); ++k)
+      if ((head[k].is("class") || head[k].is("struct") ||
+           head[k].is("union")) &&
+          head[k + 1].id() && !keyword(head[k + 1].text)) {
+        name = head[k + 1].text;
+        break;
+      }
+  }
+  scope.names[name] = DefinitionClass::TypeName;
+  auto fixed_type = [&](View type) {
+    bool fixed = false;
+    for (auto &t : type) {
+      if (DefinitionClass::fundamental(t.text) ||
+          scope.kind(t.text) == DefinitionClass::ScalarType)
+        fixed = true;
+      else if (!t.is("static") && !t.is("constexpr") && !t.is("mutable") &&
+               !t.is("inline") && !t.is("constinit") && !t.is("thread_local") &&
+               !t.object_qualifier() && !t.is("*") && !t.is("&") && !t.is("&&"))
+        return false;
+    }
+    return fixed;
+  };
+  auto remember = [&](View decl, bool method) {
+    if (decl.empty() ||
+        std::ranges::any_of(decl, [](auto &t) { return t.is("friend"); }))
+      return;
+    // A callable can also be a field, a nested type, or an injected name
+    // from a using-declaration. Exclude initializers and function bodies.
+    if (decl.size() > 3 && decl[0].is("using") && decl[1].id() &&
+        decl[2].is("=")) {
+      scope.names[decl[1].text] = fixed_type(decl.subspan(3))
+                                      ? DefinitionClass::ScalarType
+                                      : DefinitionClass::TypeName;
+      return;
+    }
+    if (method && decl.back().id() && !keyword(decl.back().text)) {
+      scope.names.try_emplace(decl.back().text, DefinitionClass::Other);
+      return;
+    }
+    if (decl.size() >= 3 && decl.front().is("typedef") && decl.back().id()) {
+      scope.names[decl.back().text] =
+          fixed_type(decl.subspan(1, decl.size() - 2))
+              ? DefinitionClass::ScalarType
+              : DefinitionClass::TypeName;
+      return;
+    }
+    if (decl.size() >= 4 && decl.front().is("using") &&
+        decl[1].is("typename") && decl.back().id()) {
+      scope.names[decl.back().text] = DefinitionClass::TypeName;
+      return;
+    }
+    if (decl.size() >= 2 && decl[1].id() && !keyword(decl[1].text) &&
+        (decl.front().is("struct") || decl.front().is("class") ||
+         decl.front().is("union") || decl.front().is("enum"))) {
+      scope.names[decl[1].text] = DefinitionClass::TypeName;
+    }
+    bool first = true, scalar = false;
+    for (auto part : split_argument_views(decl)) {
+      size_t last = 0;
+      while (last < part.size() && !part[last].is("=") && !part[last].is("{") &&
+             !part[last].is(":")) {
+        auto &id = part[last++];
+        if (id.id() && !keyword(id.text))
+          scope.names.try_emplace(id.text, DefinitionClass::Other);
+      }
+      while (last >= 3 && part[last - 1].is("]") &&
+             part[last - 2].kind == Kind::Number && part[last - 3].is("["))
+        last -= 3;
+      if (!method && last >= 4 && part[last - 1].is(")") &&
+          part[last - 3].is("(") && part[last - 2].id() &&
+          fixed_type(part.first(last - 3))) {
+        scope.names[part[last - 2].text] = DefinitionClass::ScalarValue;
+        continue;
+      }
+      if (method || !last || !part[last - 1].id() ||
+          keyword(part[last - 1].text))
+        continue;
+      // The declaration specifiers also apply after the first comma.
+      auto prefix = part.first(last - 1);
+      if (first)
+        scalar = fixed_type(prefix);
+      if (scalar && (first || std::ranges::all_of(prefix, [](const Token &t) {
+                       return t.object_qualifier() || t.is("*") || t.is("&") ||
+                              t.is("&&");
+                     })))
+        scope.names[part[last - 1].text] = DefinitionClass::ScalarValue;
+      first = false;
+    }
+  };
+  auto ends = StatementRange::matching(members);
+  ClassContext context(def, ctx.opt.dialect.year);
+  size_t start = 0, first = 0, open = 0, close = 0;
+  bool conversion = false;
+  for (size_t i = 0; i < members.size(); ++i) {
+    auto &t = members[i];
+    bool top = context.stack.size() == 1;
+    if (top && t.is("operator"))
+      conversion = true;
+    if (top && t.is("(") &&
+        (!context.stack.back().function ||
+         (i >= 3 && members[i - 3].is("operator") && members[i - 2].is("(") &&
+          members[i - 1].is(")")))) {
+      open = i;
+      if (conversion)
+        context.stack.back().function = true;
+    }
+    bool template_head = context.stack.back().kind == Region::TemplateHead;
+    context.advance(members, i, name);
+    bool finish = false;
+    if (template_head && context.stack.size() == 1)
+      first = i + 1;
+    if (top && t.is("{") && ends[i] < members.size()) {
+      auto &entered = context.stack.back();
+      auto inside = members.subspan(i + 1, ends[i] - i - 1);
+      finish = entered.end_declaration;
+      if (entered.end_declaration && open > first && close > open) {
+        remember(members.subspan(first, open - first), true);
+        found.functions.push_back({members.subspan(open + 1, close - open - 1),
+                                   members.subspan(i, ends[i] - i + 1),
+                                   members.subspan(start, first - start)});
+      } else if (first < i && members[first].is("enum") &&
+                 !members[first + 1].is("class") &&
+                 !members[first + 1].is("struct")) {
+        for (auto e : split_argument_views(inside))
+          if (!e.empty() && e.front().id())
+            scope.names[e.front().text] = DefinitionClass::Other;
+      } else if (entered.kind == Region::Members) {
+        if (i && members[i - 1].is("union")) {
+          // An anonymous union contributes its fields directly to
+          // the enclosing scope. A named nested class has its own.
+          for (auto &field : inside)
+            if (field.id() && !keyword(field.text))
+              scope.names.try_emplace(field.text, DefinitionClass::Other);
+        } else
+          found.nested.push_back({members.subspan(start, i - start), inside});
+      }
+      i = ends[i];
+      context.advance(members, i, name);
+    }
+    if (context.stack.size() != 1)
+      continue;
+    auto &here = context.stack.back();
+    auto &last = members[i];
+    if (last.is(")") && here.function && open >= first && close < open)
+      close = i;
+    bool access =
+        last.is(":") && i &&
+        (members[i - 1].is("public") || members[i - 1].is("private") ||
+         members[i - 1].is("protected"));
+    if (last.is(";")) {
+      auto end = open > first && close > open ? open : i;
+      remember(members.subspan(first, end - first), end == open);
+    } else if (!access && !finish)
+      continue;
+    start = first = i + 1;
+    open = close = 0;
+    conversion = false;
+  }
+  return found;
+}
+
+void Parser::check_member_body(const Template &def,
+                               const DefinitionClass &scope,
+                               const DefinitionBody &body) const {
+  vector<Tokens> forms;
+  for (auto part : split_argument_views(body.parameters))
+    forms.emplace_back(part.begin(), part.end());
+  auto start = size_t(body.body.data() - def.body.data());
+  if (body.template_head.empty()) {
+    check_definition_names(def, forms, start, false, &scope);
+    return;
+  }
+  // Template parameters belong to this member only. They can hide a
+  // class alias or field and can themselves be the callee.
+  auto local = scope;
+  Template inner;
+  size_t used = 0;
+  if (parse_template_head(ctx, def, body.template_head, inner, used))
+    for (auto &p : inner.params)
+      local.names[p.name] =
+          p.type ? DefinitionClass::TypeName : DefinitionClass::Other;
+  check_definition_names(def, forms, start, false, &local);
+}
+
+void Parser::check_member_calls(const Template &def, View members) const {
+  if (def.owner || def.friend_class || fn || owner || def.params.empty() ||
+      std::ranges::none_of(members, [](auto &t) { return t.is("("); }))
+    return;
+  auto head =
+      View(def.body).first(size_t(members.data() - def.body.data()) - 1);
+  vector<DefinitionMembers> pending;
+  pending.push_back(definition_members(def, head, members));
+  while (!pending.empty()) {
+    auto current = std::move(pending.back());
+    pending.pop_back();
+    for (auto &body : current.functions)
+      check_member_body(def, current.scope, body);
+    for (auto nested : current.nested) {
+      auto child = definition_members(def, nested.head, nested.members);
+      child.scope.bases.insert(child.scope.bases.end(),
+                               current.scope.bases.begin(),
+                               current.scope.bases.end());
+      child.scope.unresolved_base |= current.scope.unresolved_base;
+      for (auto &[id, kind] : current.scope.names)
+        child.scope.names.try_emplace(id, kind);
+      pending.push_back(std::move(child));
+    }
+  }
+}
+
+void Parser::check_external_member_calls(const Template &primary,
+                                         const Template &head, size_t member,
+                                         size_t body) const {
+  View decl = primary.body, tokens = head.body;
+  if (primary.forward || primary.owner || !body || body >= tokens.size() ||
+      !tokens[body].is("{") || member >= body)
+    return;
+  auto params =
+      member + 1 + size_t(tokens[member].is("~")) + head.conversion_type.size();
+  if (params >= body || !tokens[params].is("("))
+    return;
+  // The outer class body ends at the last closing brace. Its head can
+  // contain requires-expressions with their own brace groups.
+  size_t end = decl.size();
+  while (end && !decl[end - 1].is("}"))
+    --end;
+  if (!end)
+    return;
+  auto ends = StatementRange::matching(decl.first(end));
+  auto first = std::ranges::find(ends, end - 1);
+  if (first == ends.end())
+    return;
+  size_t open = size_t(first - ends.begin());
+  auto close = StatementRange::matching(tokens.first(body))[params];
+  if (close >= body)
+    return;
+  Parser lexical(ctx, {});
+  lexical.ns = primary.scope;
+  lexical.scopes = scopes;
+  lexical.module_scope = module_scope;
+  lexical.template_depth = template_depth;
+  auto members = lexical.definition_members(
+      primary, decl.first(open), decl.subspan(open + 1, end - open - 2));
+  lexical.check_member_body(head, members.scope,
+                            {tokens.subspan(params + 1, close - params - 1),
+                             tokens.subspan(body),
+                             {}});
+}
+
 // [temp.local] Only the injected-class-name denotes the current
 // instantiation without arguments. A namespace-qualified name keeps
 // its namespace binding, including in an unused member or constraint.
 void Parser::check_class_template_names(const Template &def,
                                         View members) const {
+  check_member_calls(def, members);
   auto name = unqualified(def.name);
   if (std::ranges::none_of(members,
                            [&](auto &t) { return t.is("::") || t.is(name); }))

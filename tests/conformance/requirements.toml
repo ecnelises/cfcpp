@@ -9883,3 +9883,67 @@ support = "partial"
 positive = ["templates/definition-local-auto-dep", "templates/definition-local-auto-ref", "templates/definition-local-dependent-alias", "templates/definition-local-alias-hide"]
 negative = ["diagnostics/definition-local-alias", "diagnostics/definition-local-typedef", "diagnostics/definition-local-alias-pointer", "diagnostics/definition-local-alias-chain", "diagnostics/definition-local-alias-nested", "diagnostics/definition-local-auto", "diagnostics/definition-local-auto-floating", "diagnostics/definition-local-auto-bool", "diagnostics/definition-local-auto-null", "diagnostics/definition-local-auto-direct", "diagnostics/definition-local-auto-brace", "diagnostics/definition-local-auto-local", "diagnostics/definition-local-auto-parameter", "diagnostics/definition-local-auto-cv-ref"]
 boundary = ["templates/definition-local-decltype", "templates/definition-local-parenthesized-dep"]
+
+[template-complete-class-lookup]
+clause = "class.mem"
+claim = "Look up unqualified calls in a member function against the entire class, excluding names local to other functions, friends and nested classes."
+support = "partial"
+positive = ["templates/definition-class-earlier", "templates/definition-class-later", "templates/definition-class-private", "templates/definition-class-nonstatic", "templates/definition-class-ctor-first", "templates/definition-class-noexcept", "templates/definition-class-requires", "templates/definition-class-pointer", "templates/definition-class-pointer-last", "templates/definition-class-alias", "templates/definition-class-alias-dependent", "templates/definition-class-namespace", "templates/definition-class-inherited", "templates/definition-class-dependent-using"]
+negative = ["diagnostics/definition-class-later-namespace", "diagnostics/definition-class-friend", "diagnostics/definition-class-friend-body", "diagnostics/definition-class-sibling", "diagnostics/definition-class-inner", "diagnostics/definition-class-dependent-base", "diagnostics/definition-class-leading-global", "diagnostics/definition-class-global-zero", "diagnostics/definition-class-constructor", "diagnostics/definition-class-initializer-list", "diagnostics/definition-class-destructor", "diagnostics/definition-class-conversion", "diagnostics/definition-class-constrained-body", "diagnostics/definition-class-exception-body", "diagnostics/definition-class-trailing-return"]
+boundary = ["templates/definition-class-pointer-uninstantiated", "templates/definition-class-anonymous-union", "templates/definition-class-using-uninstantiated"]
+
+[template-member-fixed-arguments]
+clause = "temp.dep.expr"
+claim = "Use fixed parameter, local and field types to decide which direct calls in member definitions require lookup before instantiation."
+support = "partial"
+positive = ["templates/definition-class-adl", "templates/definition-class-adl-alias", "templates/definition-class-adl-dependent-type", "templates/definition-class-auto", "templates/definition-class-reference", "templates/definition-class-indirect", "templates/definition-class-shadow", "templates/definition-class-restore", "templates/definition-class-mixed", "templates/definition-class-field-dependent", "templates/definition-class-qualified", "templates/definition-class-callable", "templates/definition-class-conditional", "templates/definition-class-prior-global", "templates/definition-class-pair-valid"]
+negative = ["diagnostics/definition-class-fixed", "diagnostics/definition-class-fixed-pointer", "diagnostics/definition-class-fixed-param", "diagnostics/definition-class-empty", "diagnostics/definition-class-shadow-fixed", "diagnostics/definition-class-dependent-if", "diagnostics/definition-class-discarded-if", "diagnostics/definition-class-deduced", "diagnostics/definition-class-field", "diagnostics/definition-class-field-later", "diagnostics/definition-class-fixed-alias", "diagnostics/definition-class-value-init", "diagnostics/definition-class-typedef", "diagnostics/definition-class-attribute", "diagnostics/definition-class-second-local", "diagnostics/definition-class-cast", "diagnostics/definition-class-subscript", "diagnostics/definition-class-range", "diagnostics/definition-class-member-template", "diagnostics/definition-class-argument-align", "diagnostics/definition-class-argument-pack", "diagnostics/definition-class-argument-noexcept", "diagnostics/definition-class-argument-cast", "diagnostics/definition-class-argument-static-cast", "diagnostics/definition-class-field-typedef", "diagnostics/definition-class-field-second", "diagnostics/definition-class-field-bit", "diagnostics/definition-class-field-braced"]
+boundary = ["templates/definition-class-generic-dependent", "templates/definition-class-dependent-alias"]
+
+[template-nested-class-definition]
+clause = "class.nest"
+claim = "Search the nested class and its enclosing class when looking up fixed calls inside an uninstantiated member definition."
+support = "partial"
+positive = ["templates/definition-class-nested-outer", "templates/definition-class-nested-private", "templates/definition-class-nested-alias", "templates/definition-class-nested-own", "templates/definition-class-nested-generic", "templates/definition-class-nested-inner-template"]
+negative = ["diagnostics/definition-class-nested-missing", "diagnostics/definition-class-nested-sibling", "diagnostics/definition-class-nested-boundary", "diagnostics/definition-class-nested-fixed"]
+boundary = ["templates/definition-class-nested-dependent"]
+
+[template-member-definition-point]
+clause = "temp.res"
+claim = "Use the lexical namespace, class declarations and parameter types at the point of an out-of-class definition."
+support = "partial"
+positive = ["templates/definition-class-out-adl", "templates/definition-class-out-renamed", "templates/definition-class-out-namespace", "templates/definition-class-out-between", "templates/definition-class-out-class", "templates/definition-class-out-access", "templates/definition-class-out-alias", "templates/definition-class-out-callback"]
+negative = ["diagnostics/definition-class-out-local", "diagnostics/definition-class-out-parameter", "diagnostics/definition-class-out-field", "diagnostics/definition-class-out-global", "diagnostics/definition-class-out-late", "diagnostics/definition-class-out-other-namespace", "diagnostics/definition-class-out-constructor", "diagnostics/definition-class-out-destructor", "diagnostics/definition-class-out-conversion", "diagnostics/definition-class-out-call", "diagnostics/definition-class-out-trailing"]
+boundary = ["templates/definition-class-out-dependent"]
+
+[template-lambda-argument-dependence]
+clause = "expr.prim.lambda.capture"
+claim = "Preserve the type dependence of captures, parameters and local names at direct calls in lambdas within member templates."
+support = "partial"
+positive = ["templates/definition-class-capture-dependent", "templates/definition-class-lambda-auto", "templates/definition-class-lambda-param-dependent", "templates/definition-class-lambda-explicit", "templates/definition-class-lambda-shadow", "templates/definition-class-lambda-param-shadow", "templates/definition-class-lambda-restore", "templates/definition-class-lambda-nested", "templates/definition-class-lambda-init-valid", "templates/definition-class-lambda-this-valid", "templates/definition-class-lambda-reference-valid", "templates/definition-class-lambda-convert"]
+negative = ["diagnostics/definition-class-lambda-copy", "diagnostics/definition-class-lambda-reference", "diagnostics/definition-class-lambda-local", "diagnostics/definition-class-lambda-parameter", "diagnostics/definition-class-lambda-init", "diagnostics/definition-class-lambda-cast", "diagnostics/definition-class-lambda-this", "diagnostics/definition-class-lambda-fixed-generic", "diagnostics/definition-class-lambda-param-end", "diagnostics/definition-class-lambda-external"]
+boundary = ["templates/definition-class-lambda-unused"]
+
+[template-member-base-lookup]
+clause = "class.member.lookup"
+claim = "Search non-dependent bases in member definitions while deferring members explicitly introduced from dependent bases."
+support = "partial"
+positive = ["templates/definition-class-base-public", "templates/definition-class-base-private", "templates/definition-class-base-virtual", "templates/definition-class-base-mixed", "templates/definition-class-base-qualified", "templates/definition-class-base-global", "templates/definition-class-base-pointer", "templates/definition-class-base-type", "templates/definition-class-base-nested", "templates/definition-class-base-external"]
+negative = ["diagnostics/definition-class-base-absent", "diagnostics/definition-class-base-virtual-absent", "diagnostics/definition-class-base-dependent", "diagnostics/definition-class-base-global-absent", "diagnostics/definition-class-base-nested-absent", "diagnostics/definition-class-base-external-absent", "diagnostics/definition-class-base-indirect"]
+boundary = ["templates/definition-class-base-using"]
+
+[template-member-local-declarator]
+clause = "dcl.init"
+claim = "Recognize local direct initialization through class aliases, member types and injected class names while checking nested fixed calls."
+support = "partial"
+positive = ["templates/definition-class-pos-type", "templates/definition-class-pos-dependent", "templates/definition-class-pos-external", "templates/definition-class-pos-later", "templates/definition-class-pos-object", "templates/definition-class-pos-base", "templates/definition-class-pos-base-class", "templates/definition-class-injected-static", "templates/definition-class-injected-branch", "templates/definition-class-injected-nested", "templates/definition-class-injected-external"]
+negative = ["diagnostics/definition-class-pos-missing", "diagnostics/definition-class-pos-object-missing", "diagnostics/definition-class-pos-base-missing", "diagnostics/definition-class-injected-init-missing", "diagnostics/definition-class-injected-later-missing"]
+boundary = ["templates/definition-class-pos-lambda"]
+
+[template-member-head-scope]
+clause = "basic.scope.temp"
+claim = "Confine names introduced in a member template head to that template when checking non-dependent calls."
+support = "partial"
+positive = ["templates/definition-class-head-type", "templates/definition-class-head-nested"]
+negative = ["diagnostics/definition-class-head-sibling", "diagnostics/definition-class-head-forward", "diagnostics/definition-class-head-alias"]
+boundary = ["templates/definition-class-head-value", "templates/definition-class-head-parameter"]

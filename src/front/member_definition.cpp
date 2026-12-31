@@ -38,7 +38,7 @@ bool match_class_head(const Parser &parser, const Template &record,
 } // namespace
 
 bool Parser::member_definition(const Template &head, size_t prefix,
-                               bool abbreviated_member) {
+                               bool abbreviated_member, size_t body_start) {
   auto &body = head.body;
   auto id = unqualified(head.name);
   size_t member = 0;
@@ -239,6 +239,8 @@ bool Parser::member_definition(const Template &head, size_t prefix,
         diagnostic(body[member].loc,
                    "no member named '" + id + "' in '" + record->name + "'",
                    "E.member.definition");
+      if (!head.record && !head.variable && member == last + 1 && body_start)
+        check_external_member_calls(*record, head, member, body_start);
       // An abbreviated member has its own template parameters even
       // when the only written template-head belongs to the class.
       auto &def = members.definitions.emplace_back(MemberDefinition{

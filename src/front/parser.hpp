@@ -644,8 +644,45 @@ class Parser {
   void introduce_template_tags(Template &def, size_t body);
   void check_class_template_names(const Template &def,
                                   std::span<const Token> members) const;
+  // Available in a complete-class context, including declarations after
+  // the definition of an in-class member function.
+  struct DefinitionClass {
+    enum Kind { Other, TypeName, ScalarType, ScalarValue };
+    Map<Kind> names;
+    Kind kind(const string &name) const {
+      auto it = names.find(name);
+      return it == names.end() ? Other : it->second;
+    }
+    vector<Record *> bases;
+    bool unresolved_base = false;
+    static bool fundamental(string_view word);
+  };
+  struct DefinitionBody {
+    std::span<const Token> parameters, body, template_head;
+  };
+  struct DefinitionNested {
+    std::span<const Token> head, members;
+  };
+  struct DefinitionMembers {
+    DefinitionClass scope;
+    vector<DefinitionBody> functions;
+    vector<DefinitionNested> nested;
+  };
+  void definition_bases(const Template &def, std::span<const Token> head,
+                        DefinitionClass &scope) const;
+  DefinitionMembers definition_members(const Template &def,
+                                       std::span<const Token> head,
+                                       std::span<const Token> members) const;
+  void check_member_calls(const Template &def,
+                          std::span<const Token> members) const;
+  void check_member_body(const Template &def, const DefinitionClass &scope,
+                         const DefinitionBody &body) const;
+  void check_external_member_calls(const Template &primary,
+                                   const Template &head, size_t member,
+                                   size_t body) const;
   void check_definition_names(const Template &def, const vector<Tokens> &forms,
-                              size_t body, bool bindings_only = false) const;
+                              size_t body, bool bindings_only = false,
+                              const DefinitionClass *enclosing = nullptr) const;
   const Template *packed_class = nullptr;
   std::span<const Token> member_pattern(size_t first, size_t last) const;
   const vector<string> *pack(const string &name) const;
@@ -826,7 +863,7 @@ class Parser {
            item->declared_at > static_initializer->declared_at;
   }
   bool member_definition(const Template &head, size_t prefix,
-                         bool abbreviated_member);
+                         bool abbreviated_member, size_t body);
   void register_class_members(const Template &def, Ty type);
   Variable *require_static(Variable *data, const Loc &use);
   void define_member(const MemberDefinition &definition, Ty type,

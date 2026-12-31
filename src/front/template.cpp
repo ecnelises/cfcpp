@@ -806,18 +806,28 @@ void Parser::template_parameters(Template &def,
     def.params.push_back(std::move(param));
   }
 }
+bool Parser::DefinitionClass::fundamental(string_view word) {
+  return word == "bool" || word == "char" || word == "char8_t" ||
+         word == "char16_t" || word == "char32_t" || word == "wchar_t" ||
+         word == "short" || word == "int" || word == "long" ||
+         word == "signed" || word == "unsigned" || word == "float" ||
+         word == "double" || word == "void";
+}
+
 // [temp.res] Check non-dependent name uses at the definition, without forming
 // the template's signature or instantiating its body. Handles multi-statement
 // bodies, simple local declarations, qualified namespace names (no ADL), and
 // calls whose arguments are strictly non-dependent.
 void Parser::check_definition_names(const Template &def,
                                     const vector<Tokens> &forms, size_t body,
-                                    bool bindings_only) const {
+                                    bool bindings_only,
+                                    const DefinitionClass *enclosing) const {
   if (def.guide || body >= def.body.size() || !def.body[body].is("{"))
     return;
-  // A class body may depend on inherited members, and a member function
-  // can refer to later declarations. Check bindings without doing lookup.
-  bindings_only |= def.record || def.owner || def.friend_class || fn || owner;
+  // The class-level scan checks bindings. The member scan has all
+  // class declarations, including those after its function body.
+  bool class_body = def.record && !enclosing;
+  bindings_only |= class_body || def.owner || def.friend_class || fn || owner;
   if (bindings_only && def.params.empty())
     return;
   size_t close = body + 1;
@@ -830,7 +840,7 @@ void Parser::check_definition_names(const Template &def,
   if (close == body + 1 || !def.body[close - 1].is("}"))
     return;
   auto body_end = close - 1;
-  if (def.record)
+  if (class_body)
     check_class_template_names(
         def, std::span(def.body).subspan(body + 1, body_end - body - 1));
 
@@ -839,11 +849,7 @@ void Parser::check_definition_names(const Template &def,
                                [&](const auto &p) { return p.name == name; });
   };
   auto is_builtin_type = [](string_view word) {
-    return word == "bool" || word == "char" || word == "char8_t" ||
-           word == "char16_t" || word == "char32_t" || word == "wchar_t" ||
-           word == "short" || word == "int" || word == "long" ||
-           word == "signed" || word == "unsigned" || word == "float" ||
-           word == "double" || word == "void";
+    return DefinitionClass::fundamental(word);
   };
   auto is_qualifier = [](string_view word) {
     return word == "const" || word == "volatile" || word == "constexpr" ||
@@ -1087,6 +1093,20 @@ void Parser::check_definition_names(const Template &def,
   auto known_type = [&](const string &name) {
     if (auto local = local_binding(name, body_end))
       return local->type;
+    if (enclosing && !all_params.contains(name)) {
+      // A dependent type alias can start a declaration even though its
+      // eventual type is unknown. For example, the second identifier
+      // in 'position fail(-1)' declares an object.
+      auto kind = enclosing->kind(name);
+      if (kind == DefinitionClass::TypeName ||
+          kind == DefinitionClass::ScalarType)
+        return true;
+      for (auto base : enclosing->bases)
+        if (auto r = member_owner(base, name, def.loc, false, true,
+                                  LookupKind::TypeOnly))
+          if (ctx.names.contains(r->name + "::" + name))
+            return true;
+    }
     auto p = std::ranges::find(def.params, name, &TemplateParam::name);
     if (p != def.params.end())
       return p->type;
@@ -1094,7 +1114,20 @@ void Parser::check_definition_names(const Template &def,
   };
   auto fixed_alias = [&](const string &name) {
     auto local = local_binding(name, body_end);
-    return local && local->type && local->fixed;
+    if (local)
+      return local->type && local->fixed;
+    return enclosing && enclosing->kind(name) == DefinitionClass::ScalarType &&
+           !all_params.contains(name);
+  };
+  auto scalar_type = [&](std::span<const Token> type) {
+    bool fixed = false;
+    for (auto &t : type) {
+      if (is_builtin_type(t.text) || fixed_alias(t.text))
+        fixed = true;
+      else if (!is_qualifier(t.text) && !t.is("*") && !t.is("&") && !t.is("&&"))
+        return false;
+    }
+    return fixed;
   };
   auto fixed_value = [&](const Token &t, size_t at) {
     if (t.is("true") || t.is("false") || t.is("nullptr"))
@@ -1110,19 +1143,77 @@ void Parser::check_definition_names(const Template &def,
       return false;
     if (auto local = local_binding(t.text, at))
       return !local->type && local->fixed;
-    return nondep_params.contains(t.text);
+    if (all_params.contains(t.text))
+      return nondep_params.contains(t.text);
+    return enclosing && enclosing->kind(t.text) == DefinitionClass::ScalarValue;
+  };
+  // Return the first token after an expression whose scalar type is
+  // known independently of its operand. Use the same rule for arguments,
+  // placeholder declarations and lambda init-captures.
+  auto fixed_expression = [&](size_t k, size_t limit) {
+    auto &t = def.body[k];
+    if (fixed_value(t, k))
+      return k + 1;
+    size_t init = k + 1;
+    if (t.is("sizeof") && init < limit && def.body[init].is("..."))
+      ++init;
+    if ((t.is("sizeof") || t.is("alignof") || t.is("noexcept")) &&
+        init < limit && def.body[init].is("(")) {
+      auto last = match_delim(init, "(", ")");
+      return last < limit ? last + 1 : k;
+    }
+    auto tokens = std::span(def.body);
+    if (t.is("(") && init < limit &&
+        (is_builtin_type(def.body[init].text) ||
+         fixed_alias(def.body[init].text))) {
+      auto last = match_delim(k, "(", ")");
+      if (last + 1 < limit && scalar_type(tokens.subspan(init, last - init))) {
+        auto &operand = def.body[last + 1];
+        if (operand.id() && !keyword(operand.text))
+          return last + 2;
+        if (operand.is("(")) {
+          auto end = match_delim(last + 1, "(", ")");
+          if (end < limit)
+            return end + 1;
+        }
+      }
+      return k;
+    }
+    bool cast = is_builtin_type(t.text) || fixed_alias(t.text);
+    if ((t.is("static_cast") || t.is("const_cast") ||
+         t.is("reinterpret_cast") || t.is("dynamic_cast")) &&
+        init < limit && def.body[init].is("<")) {
+      auto after = skip_angles(init);
+      if (after <= init + 1 || after >= limit)
+        return k;
+      cast = scalar_type(tokens.subspan(init + 1, after - init - 2));
+      init = after;
+    }
+    if (cast && init < limit &&
+        (def.body[init].is("(") || def.body[init].is("{"))) {
+      auto last = def.body[init].is("(") ? match_delim(init, "(", ")")
+                                         : match_delim(init, "{", "}");
+      if (last < limit)
+        return last + 1;
+    }
+    return k;
   };
   auto nondep_args = [&](size_t lparen, size_t rparen) {
     for (size_t k = lparen + 1; k < rparen; ++k) {
       auto &t = def.body[k];
-      if (t.is(",") || t.is("(") || t.is(")") || t.is("[") || t.is("]") ||
-          fixed_value(t, k))
+      auto after = fixed_expression(k, rparen);
+      if (after != k) {
+        k = after - 1;
+        continue;
+      }
+      if (t.is(",") || t.is("(") || t.is(")") || t.is("[") || t.is("]"))
         continue;
       if (t.kind == Kind::Punct &&
           (t.is("+") || t.is("-") || t.is("*") || t.is("/") || t.is("%") ||
            t.is("~") || t.is("!") || t.is("&") || t.is("|") || t.is("^") ||
            t.is("<<") || t.is(">>") || t.is("<") || t.is("<=") || t.is(">") ||
-           t.is(">=") || t.is("==") || t.is("!=") || t.is("&&") || t.is("||")))
+           t.is(">=") || t.is("==") || t.is("!=") || t.is("&&") || t.is("||") ||
+           t.is("?") || t.is(":")))
         continue;
       return false;
     }
@@ -1137,13 +1228,16 @@ void Parser::check_definition_names(const Template &def,
       return false;
     auto &next = def.body[j];
     if (deduced || next.is("(")) {
-      if (!(next.is("=") || next.is("{") || next.is("(")) ||
-          j + 2 >= body_end || !fixed_value(def.body[j + 1], j + 1))
+      if (!(next.is("=") || next.is("{") || next.is("(")) || j + 2 >= body_end)
         return false;
-      auto &end = def.body[j + 2];
-      return next.is("{")   ? end.is("}")
-             : next.is("(") ? end.is(")")
-                            : end.is(",") || end.is(";") || end.is(")");
+      auto after = fixed_expression(j + 1, body_end);
+      if (after == j + 1 || after >= body_end)
+        return false;
+      auto &end = def.body[after];
+      return next.is("{") ? end.is("}")
+             : next.is("(")
+                 ? end.is(")")
+                 : end.is(",") || end.is(";") || end.is(")") || end.is("]");
     }
     while (j < body_end && def.body[j].is("[")) {
       if (j + 2 >= body_end || def.body[j + 1].kind != Kind::Number ||
@@ -1169,7 +1263,7 @@ void Parser::check_definition_names(const Template &def,
            prev.is("class") || prev.is("union") || prev.is("enum") ||
            prev.is("typename") || prev.is("namespace");
   };
-  auto class_name = def.record ? unqualified(def.name) : string{};
+  auto class_name = class_body ? unqualified(def.name) : string{};
   size_t after_prefix = 0;
   auto is_stmt_boundary = [&](size_t i) {
     if (i <= body + 1 || i == after_prefix)
@@ -1255,7 +1349,7 @@ void Parser::check_definition_names(const Template &def,
       }
       continue;
     }
-    if (def.record && is_stmt_boundary(i) && tok.is("template") &&
+    if (class_body && is_stmt_boundary(i) && tok.is("template") &&
         i + 1 < body_end && def.body[i + 1].is("<")) {
       auto end = skip_angles(i + 1);
       if (end != i + 1) {
@@ -1268,7 +1362,7 @@ void Parser::check_definition_names(const Template &def,
         continue;
       }
     }
-    if (def.record && local_scopes.size() == 1 && is_stmt_boundary(i) &&
+    if (class_body && local_scopes.size() == 1 && is_stmt_boundary(i) &&
         tok.is(class_name) && i + 1 < body_end && def.body[i + 1].is("(")) {
       auto rp = match_delim(i + 1, "(", ")");
       if (rp < body_end)
@@ -1298,17 +1392,8 @@ void Parser::check_definition_names(const Template &def,
       while (i < body_end && !def.body[i].is(";"))
         ++i;
       auto bind_alias = [&](const Token &name, size_t begin, size_t end) {
-        bool fixed = false;
-        for (auto j = begin; j < end; ++j) {
-          auto &t = def.body[j];
-          if (is_builtin_type(t.text) || fixed_alias(t.text))
-            fixed = true;
-          else if (!is_qualifier(t.text) && !t.is("*") && !t.is("&") &&
-                   !t.is("&&")) {
-            fixed = false;
-            break;
-          }
-        }
+        bool fixed =
+            scalar_type(std::span(def.body).subspan(begin, end - begin));
         bind_local(name, true, fixed);
         local_scopes.back().opaque |= !fixed;
       };
@@ -1356,6 +1441,7 @@ void Parser::check_definition_names(const Template &def,
         !def.body[i - 1].is(")") && !def.body[i - 1].is("]")) {
       auto rb = match_delim(i, "[", "]");
       if (rb < body_end && looks_like_lambda(rb)) {
+        vector<std::pair<size_t, bool>> locals;
         for (auto capture : split_argument_views(
                  std::span(def.body).subspan(i + 1, rb - i - 1))) {
           if (!capture.empty() && capture.front().is("&"))
@@ -1363,26 +1449,39 @@ void Parser::check_definition_names(const Template &def,
           if (!capture.empty() && capture.front().is("..."))
             capture = capture.subspan(1);
           if (capture.size() >= 2 && capture[0].id() &&
-              (capture[1].is("=") || capture[1].is("(") || capture[1].is("{")))
-            check_template_binding(def, capture[0]);
+              (capture[1].is("=") || capture[1].is("(") ||
+               capture[1].is("{"))) {
+            auto index = size_t(capture.data() - def.body.data());
+            locals.emplace_back(index, fixed_declarator(index, true));
+          }
         }
         size_t k = rb + 1;
+        vector<std::pair<string, bool>> template_parameters;
         if (def.body[k].is("<")) {
           auto after = skip_angles(k);
-          if (after != k && after < body_end && def.body[after].is("(")) {
+          if (after != k && after < body_end) {
             Template head;
             size_t used = 0;
-            parse_template_head(ctx, def,
-                                std::span(def.body).subspan(k, after - k), head,
-                                used);
+            if (parse_template_head(ctx, def,
+                                    std::span(def.body).subspan(k, after - k),
+                                    head, used))
+              for (auto &p : head.params)
+                template_parameters.emplace_back(p.name, p.type);
             k = after;
           }
         }
         if (def.body[k].is("(")) {
           auto rp = match_delim(k, "(", ")");
           if (rp < body_end)
-            check_parameters(def,
-                             std::span(def.body).subspan(k + 1, rp - k - 1));
+            for (auto param : split_argument_views(
+                     std::span(def.body).subspan(k + 1, rp - k - 1))) {
+              if (auto id = parameter_id(param); id < param.size()) {
+                bool fixed = scalar_type(param.first(id)) &&
+                             (id + 1 == param.size() || param[id + 1].is("="));
+                locals.emplace_back(size_t(&param[id] - def.body.data()),
+                                    fixed);
+              }
+            }
         }
         while (k < body_end && !def.body[k].is("{") && !def.body[k].is(";")) {
           if (def.body[k].is("("))
@@ -1391,6 +1490,10 @@ void Parser::check_definition_names(const Template &def,
         }
         if (k < body_end && def.body[k].is("{")) {
           local_scopes.emplace_back().lambda = true;
+          for (auto &[name, type] : template_parameters)
+            local_scopes.back().names[name] = LocalBinding{k, type, false};
+          for (auto [id, fixed] : locals)
+            bind_local(def.body[id], false, fixed);
           i = k;
         }
         continue;
@@ -1669,7 +1772,7 @@ void Parser::check_definition_names(const Template &def,
              def.body[k + 1].is(":") || def.body[k + 1].is(")") ||
              def.body[k + 1].is("["))) {
           size_t first_name = k;
-          if (def.record && local_scopes.size() == 1 && k + 1 < body_end &&
+          if (class_body && local_scopes.size() == 1 && k + 1 < body_end &&
               def.body[k + 1].is("(")) {
             bind_local(def.body[k]);
             auto rp = match_delim(k + 1, "(", ")");
@@ -1748,8 +1851,19 @@ void Parser::check_definition_names(const Template &def,
         }
       }
     }
-    if (defer_lookup() || skip_member_prev(i))
+    if (bindings_only || skip_member_prev(i))
       continue;
+    // Restrict the extra checks in lambdas and complete-class contexts
+    // to simple calls. Other names may still depend on an enclosing type.
+    if (enclosing || defer_lookup()) {
+      bool direct = tok.id() && i + 1 < body_end && def.body[i + 1].is("(") &&
+                    (!enclosing || !enclosing->names.contains(tok.text));
+      bool global = tok.is("::") && i + 2 < body_end && def.body[i + 1].id() &&
+                    !def.body[i + 1].text.starts_with("__") &&
+                    def.body[i + 2].is("(");
+      if (!direct && !global)
+        continue;
+    }
     // Label: `id:` (single colon, not `::`).
     if (is_stmt_boundary(i) && tok.id() && !keyword(tok.text) &&
         i + 1 < body_end && def.body[i + 1].is(":")) {
@@ -1758,9 +1872,11 @@ void Parser::check_definition_names(const Template &def,
     }
     // Qualified namespace name (ADL never applies to qualified names).
     if ((tok.is("::") &&
-         !(i > body && (def.body[i - 1].is(">") || def.body[i - 1].is(">>") ||
-                        def.body[i - 1].is(")") || def.body[i - 1].is("]") ||
-                        def.body[i - 1].is(":]") || def.body[i - 1].id()))) ||
+         !(i > body &&
+           (def.body[i - 1].is(">") || def.body[i - 1].is(">>") ||
+            def.body[i - 1].is(")") || def.body[i - 1].is("]") ||
+            def.body[i - 1].is(":]") ||
+            (def.body[i - 1].id() && !keyword(def.body[i - 1].text))))) ||
         (tok.id() && !keyword(tok.text) && !is_tparam(tok.text) &&
          !is_local(tok.text) && i + 1 < body_end && def.body[i + 1].is("::"))) {
       string ns_path;
@@ -1849,6 +1965,11 @@ void Parser::check_definition_names(const Template &def,
       if (rp == body_end || !nondep_args(i + 1, rp))
         continue;
     }
+    if (enclosing && (enclosing->unresolved_base ||
+                      std::ranges::any_of(enclosing->bases, [&](Record *base) {
+                        return member_owner(base, tok.text, tok.loc) != nullptr;
+                      })))
+      continue;
     if (!exists_name(tok.text, tok.loc))
       diagnostic(tok.loc, "use of undeclared identifier '" + tok.text + "'",
                  "E.lookup.name");
@@ -3044,7 +3165,8 @@ void Parser::template_decl(bool external, DeclarationAttributes prefix_attrs) {
   check_requirements(def, def.trailing, ctx.opt.dialect.year);
   if ((qualified_member || def.record) && body_start)
     check_definition_names(def, {}, body_start, true);
-  if (qualified_member && member_definition(def, prefix, abbreviated_member))
+  if (qualified_member &&
+      member_definition(def, prefix, abbreviated_member, body_start))
     return;
   if (def.variable && !def.body.empty() && def.body.front().is("concept")) {
     def.is_concept = true;
