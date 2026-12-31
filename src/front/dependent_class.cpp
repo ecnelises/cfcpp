@@ -141,7 +141,8 @@ parse_data(Context &ctx, const Template &def, std::span<const Token> decl,
                                       .aliases = names.aliases,
                                       .injected_name = names.injected_name,
                                       .class_head = names.class_head,
-                                      .static_members = names.static_members});
+                                      .static_members = names.static_members,
+                                      .class_lookup = names.class_lookup});
   if (!data.value)
     return {};
   return data;
@@ -436,8 +437,8 @@ struct ParameterNames {
 
 std::shared_ptr<const DependentClass>
 DependentClass::parse(Context &ctx, const Template &def,
-                      std::span<const Token> override_body,
-                      unsigned nest_depth) {
+                      std::span<const Token> override_body, unsigned nest_depth,
+                      const Lookup *outer) {
   auto body = override_body.empty() ? std::span(def.body) : override_body;
   bool is_nested = !override_body.empty();
   bool forward = !is_nested && def.forward;
@@ -548,7 +549,9 @@ DependentClass::parse(Context &ctx, const Template &def,
           std::ranges::any_of(base_tokens,
                               [&](auto &w) { return w.is(body[1].text); }))
         return {};
-      auto btype = DependentType::parse(ctx, def, base_tokens);
+      ValueScope enclosing{.class_lookup = outer};
+      auto btype = DependentType::parse(ctx, def, base_tokens, 0, {}, nullptr,
+                                        false, &enclosing);
       if (!btype || !btype->layers.empty() ||
           btype->cv != DependentType::Cv{} ||
           (btype->fixed &&
@@ -569,6 +572,7 @@ DependentClass::parse(Context &ctx, const Template &def,
   Access current_access = result->is_class ? Access::Private : Access::Public;
   size_t initialized_fields = 0;
   FileSet local{body[1].text};
+  Lookup lookup{outer, local, result->bases};
   vector<string> earlier_fields, static_data, visible_data;
   // [class.mem.general] A noexcept-specifier has the complete class
   // scope, including members declared later. Keep only views into body
@@ -674,7 +678,8 @@ DependentClass::parse(Context &ctx, const Template &def,
                        .aliases = result->aliases,
                        .injected_name = body[1].text,
                        .class_head = class_head,
-                       .static_members = static_data};
+                       .static_members = static_data,
+                       .class_lookup = &lookup};
     if (members.front().is(";")) {
       members = members.subspan(1);
       continue;
@@ -716,7 +721,7 @@ DependentClass::parse(Context &ctx, const Template &def,
             !members[close_b + 1].is(";"))
           return {};
         auto sub = DependentClass::parse(
-            ctx, def, members.subspan(0, close_b + 2), nest_depth + 1);
+            ctx, def, members.subspan(0, close_b + 2), nest_depth + 1, &lookup);
         if (!sub)
           return {};
         local.insert(nname);
@@ -836,7 +841,8 @@ DependentClass::parse(Context &ctx, const Template &def,
                                        ValueForm::Expression,
                                        {.aliases = result->aliases,
                                         .injected_name = body[1].text,
-                                        .class_head = class_head});
+                                        .class_head = class_head,
+                                        .class_lookup = &lookup});
           if (!eval)
             return {};
         }
@@ -991,7 +997,7 @@ DependentClass::parse(Context &ctx, const Template &def,
                             size_t(end - (members.begin() + 2)));
       if (span.empty())
         return {};
-      Ty t = TemplateMatch::fixed_named_type(ctx, def, span);
+      Ty t = TemplateMatch::fixed_named_type(ctx, def, span, &visible);
       if (!t || t->k != K::Enum || !span.empty() ||
           !ctx.enumerators.contains(t->plain))
         return {};
@@ -1067,6 +1073,8 @@ DependentClass::parse(Context &ctx, const Template &def,
       auto kind = type_only         ? MemberUsingKind::Type
                   : qualifier == id ? MemberUsingKind::Constructor
                                     : MemberUsingKind::Name;
+      if (kind != MemberUsingKind::Constructor)
+        local.insert(id);
       result->member_usings.push_back(
           {std::move(*btype), id, members[0].loc, current_access, kind});
       members = members.subspan(size_t(end - members.begin()) + 1);
@@ -1459,6 +1467,7 @@ DependentClass::parse(Context &ctx, const Template &def,
         return {};
       pmt.ret_tokens.assign(members.begin() + tail + 1,
                             members.begin() + close_b);
+      local.insert(pmt.mt.name);
       pending_member_templates.push_back(std::move(pmt));
       size_t next_pos = close_b + 1;
       if (next_pos < members.size() && members[next_pos].is(";"))
@@ -2187,6 +2196,7 @@ DependentClass::parse(Context &ctx, const Template &def,
                 if (!params.parse(ctx, def, plist, dm.params, form,
                                   body[1].text, visible))
                   return {};
+                local.insert(dm.name);
                 pending_methods.push_back(
                     {std::move(dm), std::move(params), {}, condition});
                 members = members.subspan(del_next);
@@ -2255,6 +2265,7 @@ DependentClass::parse(Context &ctx, const Template &def,
                     return {};
                   pm.ret_tokens.assign(members.begin() + tail + 1,
                                        members.begin() + close_b);
+                  local.insert(pm.method.name);
                   pending_methods.push_back(std::move(pm));
                   size_t next_pos = close_b + 1;
                   if (next_pos < members.size() && members[next_pos].is(";"))
@@ -2399,7 +2410,8 @@ DependentClass::parse(Context &ctx, const Template &def,
             .aliases = result->aliases,
             .injected_name = body[1].text,
             .class_head = class_head,
-            .static_members = static_data};
+            .static_members = static_data,
+            .class_lookup = &lookup};
   };
   for (auto &pending : pending_equalities) {
     auto &eq = pending.eq;

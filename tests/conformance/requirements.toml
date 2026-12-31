@@ -10052,3 +10052,11 @@ support = "partial"
 positive = ["templates/qualified-decl-range", "templates/qualified-decl-alias", "templates/qualified-decl-reference"]
 negative = ["diagnostics/qualified-decl-product", "diagnostics/qualified-decl-bit", "diagnostics/qualified-decl-logical", "diagnostics/qualified-decl-shadow", "diagnostics/qualified-decl-scope", "diagnostics/qualified-decl-visibility", "diagnostics/qualified-decl-initializer"]
 boundary = ["templates/qualified-decl-hiding", "templates/qualified-decl-friend", "templates/qualified-decl-later"]
+
+[dependent-class-lexical-binding]
+clause = "temp.res"
+claim = "Check ordinary hiding by earlier declarations and non-dependent bases before binding a named type in a class template, and check the access path of a written alias."
+support = "partial"
+positive = ["templates/pattern-binding-qualified", "templates/pattern-binding-friend"]
+negative = ["diagnostics/pattern-binding-inherited", "diagnostics/pattern-binding-outer", "diagnostics/pattern-binding-fixed", "diagnostics/pattern-binding-access", "diagnostics/pattern-binding-privatebase"]
+boundary = ["templates/pattern-binding-dependent"]

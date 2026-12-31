@@ -140,7 +140,8 @@ struct TemplateMatch {
                      size_t visible);
   static Expr convert_value(Context &ctx, Ty type, Expr value);
   static Ty fixed_named_type(Context &ctx, const Template &def,
-                             std::span<const Token> &tokens);
+                             std::span<const Token> &tokens,
+                             const ValueScope *names = nullptr);
   // Form an empty parameter list at the declaration, before deduction,
   // redeclaration matching or substitution can change its arity.
   static void normalize_void_parameter(Context &ctx, Template &def);

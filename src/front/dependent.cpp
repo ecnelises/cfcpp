@@ -102,7 +102,8 @@ std::optional<DependentType> TemplateMatch::template_reference(
 // introduce a different declaration with that spelling. An unbound or
 // dependent nested-name-specifier still requires the full type parser.
 Ty TemplateMatch::fixed_named_type(Context &ctx, const Template &def,
-                                   std::span<const Token> &tokens) {
+                                   std::span<const Token> &tokens,
+                                   const ValueScope *names) {
   if (def.owner || def.is_concept || def.guide || def.constructor)
     return nullptr;
   size_t end = tokens.front().is("::") ? 1 : 0;
@@ -122,10 +123,38 @@ Ty TemplateMatch::fixed_named_type(Context &ctx, const Template &def,
   Parser lexical(ctx, Tokens(tokens.begin(), tokens.begin() + end));
   lexical.ns = def.scope;
   lexical.scopes = def.environment;
-  auto name = lexical.qualified_id();
-  auto t = lexical.lookup_type(name, false, &tokens.front().loc);
-  if (!t || t != t->plain)
-    return nullptr;
+  const auto &root = tokens.front();
+  // [temp.res] A type found in the enclosing namespace does not
+  // participate if a member of a nearer class hides it. A concrete
+  // base specialization may require instantiation to settle lookup.
+  if (names && !root.is("::")) {
+    for (auto scope = names->class_lookup; scope; scope = scope->outer) {
+      if (scope->members.contains(root.text))
+        return nullptr;
+      for (auto &base : scope->bases) {
+        if (auto type = base.type.fixed) {
+          if (type->object() &&
+              lexical.member_owner(type->record, root.text, root.loc))
+            return nullptr;
+        } else if (!base.type.dependent(def))
+          return nullptr;
+      }
+    }
+  }
+  Ty t = nullptr;
+  try {
+    auto name = lexical.qualified_id();
+    t = lexical.lookup_type(name, false, &root.loc);
+    if (!t || t != t->plain)
+      return nullptr;
+    // Check the written alias, including its naming class. The underlying
+    // type alone cannot encode private inheritance or a friend grant.
+    lexical.require_type_access(name, tokens[end - 1].loc);
+  } catch (const Error &e) {
+    if (e.code == "E.member.access")
+      return nullptr;
+    throw;
+  }
   if (t->k != K::Null && !DependentValue::scalar_name(t->k).empty()) {
     tokens = tokens.subspan(end);
     return t;
@@ -560,7 +589,7 @@ DependentType::parse(Context &ctx, const Template &def,
     result.nested = TemplateMatch::nested_application(ctx, def, tokens, depth,
                                                       expansion, names);
     if (!result.nested) {
-      result.fixed = TemplateMatch::fixed_named_type(ctx, def, tokens);
+      result.fixed = TemplateMatch::fixed_named_type(ctx, def, tokens, names);
       if (!result.fixed)
         return {};
     }

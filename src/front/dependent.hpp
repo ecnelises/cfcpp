@@ -131,6 +131,13 @@ struct DependentClass {
     Access access = Access::Public;
     bool is_virtual = false;
   };
+  // Transient scopes for definition-time lookup. Only type patterns
+  // that are independent of these scopes can be bound in the namespace.
+  struct Lookup {
+    const Lookup *outer;
+    const FileSet &members;
+    std::span<const Base> bases;
+  };
   struct NestedClass {
     string name;
     Loc loc;
@@ -313,7 +320,8 @@ struct DependentClass {
 
   static std::shared_ptr<const DependentClass>
   parse(Context &ctx, const Template &def,
-        std::span<const Token> override_body = {}, unsigned nest_depth = 0);
+        std::span<const Token> override_body = {}, unsigned nest_depth = 0,
+        const Lookup *outer = nullptr);
 };
 
 struct DependentVariable {
@@ -374,6 +382,7 @@ struct ValueScope {
   string_view injected_name;
   const Template *class_head = nullptr;
   std::span<const string> static_members;
+  const DependentClass::Lookup *class_lookup = nullptr;
   // A block alias hides an unqualified member alias, but never changes
   // lookup through an explicit class qualifier.
   std::span<const DependentClass::Alias> block_aliases;

@@ -3994,8 +3994,9 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         return p.call(callee, std::move(eval_args), node.loc,
                       node.callee_template_args ? &resolved : nullptr);
       } catch (const Error &e) {
-        return failure(e.what(), e.code.empty() ? "E.init.member" : e.code,
-                       node.loc);
+        // A call may instantiate a different body. Keep its diagnostic
+        // and instantiation notes at the original point of failure.
+        return std::unexpected(e);
       }
     }
     if ((node.op == "." || node.op == "->") && node.left &&
@@ -4030,8 +4031,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         res->text = "[]";
         return res;
       } catch (const Error &e) {
-        return failure(e.what(), e.code.empty() ? "E.init.member" : e.code,
-                       node.loc);
+        return std::unexpected(e);
       }
     }
     if (node.op == "this") {
@@ -4089,8 +4089,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
           return p.call(p.member(obj, node.callee_name, node.loc, false, true),
                         std::move(eval_args), node.loc);
         } catch (const Error &e) {
-          return failure(e.what(), e.code.empty() ? "E.init.member" : e.code,
-                         node.loc);
+          return std::unexpected(e);
         }
       }
       Args eval_args;
@@ -4126,8 +4125,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         return p.invoke(f, std::move(eval_args), nullptr, node.loc, nullptr,
                         nullptr, owner);
       } catch (const Error &e) {
-        return failure(e.what(), e.code.empty() ? "E.init.member" : e.code,
-                       node.loc);
+        return std::unexpected(e);
       }
     }
     if (!node.callee_name.empty()) {
@@ -4211,8 +4209,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
         return p.call(callee, std::move(eval_args), node.loc,
                       node.callee_template_args ? &targs : nullptr);
       } catch (const Error &e) {
-        return failure(e.what(), e.code.empty() ? "E.init.member" : e.code,
-                       node.loc);
+        return std::unexpected(e);
       }
     }
     if (node.op == "fold" && node.expansion && node.left) {

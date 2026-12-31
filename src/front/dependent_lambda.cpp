@@ -249,7 +249,8 @@ ValuePattern DependentValue::parse_lambda(Context &ctx, const Template &def,
   }
   ValueScope scope{.fields = fields,
                    .method_params = params,
-                   .lambda_depth = outer.lambda_depth};
+                   .lambda_depth = outer.lambda_depth,
+                   .class_lookup = outer.class_lookup};
   auto members = fields;
   if (spec->captures_this) {
     members.insert(members.end(), outer.fields.begin(), outer.fields.end());
