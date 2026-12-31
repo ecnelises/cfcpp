@@ -744,6 +744,7 @@ class Parser {
                         ConversionEvent &trace);
   bool static_reference(Expr value, Ty target);
   Expr named_cast(const Token &op, Expr value, Ty target);
+  Expr functional_conversion(Ty type, const Loc &loc, Args args, Expr braces);
   Expr boolean(Expr value) {
     return convert(value, ty[K::Bool], Conversion::Condition);
   }

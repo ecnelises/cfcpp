@@ -17,7 +17,8 @@ bool project_bound(Tokens &result, const DependentValue &value,
     result.push_back({Kind::Punct, std::move(op), value.loc});
   };
   if (!value.field_name.empty() || value.type_query_param || value.type_query ||
-      value.pack_size_param)
+      value.pack_size_param || value.op == "cast" ||
+      (!value.left && !value.op.empty()))
     return false;
   if (value.parameter) {
     if (*value.parameter >= args.size())

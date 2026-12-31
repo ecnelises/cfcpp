@@ -608,7 +608,7 @@ Json DependentValue::json(bool field_initializer) const {
     result["then"] = right->json();
     if (third)
       result["else"] = third->json();
-  } else if (!left) {
+  } else if (!left && op.empty()) {
     if (literal_kind == K::Bool) {
       result["kind"] = "bool";
       result["value"] = literal != 0;
@@ -639,7 +639,7 @@ Json DependentValue::json(bool field_initializer) const {
   } else if (op == "decay_copy" && left) {
     result["kind"] = "decay-copy";
     result["value"] = left->json();
-  } else if (op == "cast" && left) {
+  } else if (op == "cast" && (functional_cast || left)) {
     result["kind"] = "cast";
     if (functional_cast)
       result["functional"] = true;
@@ -653,7 +653,14 @@ Json DependentValue::json(bool field_initializer) const {
       result["type"] = "void";
     else
       result["type"] = scalar_name(*cast_kind);
-    result["value"] = left->json();
+    if (left)
+      result["value"] = left->json();
+    else {
+      Json::Array args;
+      for (auto &a : call_args)
+        args.push_back(a->json());
+      result["arguments"] = std::move(args);
+    }
   } else if (op == "void_stmt" && left) {
     result["kind"] = "void-stmt";
     result["value"] = left->json();
@@ -1056,7 +1063,7 @@ struct ValueReader : ValueScope {
   DependentValue::TypePattern type_use(std::span<const Token> tokens,
                                        string_view prefix,
                                        const TemplateParam *slot = nullptr,
-                                       bool query = false) {
+                                       bool query = false, bool named = false) {
     bool is_template = slot && slot->template_params;
     if (type_depth >= 16 || prefix.empty() || tokens.empty() ||
         (!query && !is_template && !type_alias(def, tokens.front().text) &&
@@ -1076,7 +1083,10 @@ struct ValueReader : ValueScope {
             (!type->self_type && !type->parameter && !type->fixed &&
              !type->decltype_expr) ||
             (type->pack_index && ctx.opt.dialect.year < 26) ||
-            (!type->self_type && !type->pack_index && !type->decltype_expr &&
+            (!(named && type->fixed &&
+               (type->fixed->object() ||
+                !DependentValue::scalar_name(type->fixed->k).empty())) &&
+             !type->self_type && !type->pack_index && !type->decltype_expr &&
              type->layers.empty() && type->member_path.empty() &&
              type->cv == DependentType::Cv{}))
           return {};
@@ -1108,6 +1118,88 @@ struct ValueReader : ValueScope {
     } catch (const Error &) {
       return {};
     }
+  }
+
+  // Look for a simple or qualified type specifier before consuming the
+  // arguments. Otherwise this can still be a call or a comparison.
+  std::span<const Token> conversion_name(std::span<const Token> source) {
+    size_t i = source.front().is("typename") ? 1 : 0;
+    if (i < source.size() && source[i].is("::"))
+      ++i;
+    else if (i < source.size()) {
+      auto &name = source[i].text;
+      if (std::ranges::find(method_params, name) != method_params.end() ||
+          std::ranges::find(fields, name) != fields.end() ||
+          std::ranges::find(methods, name) != methods.end())
+        return {};
+    }
+    for (;;) {
+      if (i == source.size() || !source[i].id())
+        return {};
+      ++i;
+      if (i < source.size() && source[i].is("<")) {
+        auto tail = source.subspan(i);
+        arguments(tail);
+        if (tail.size() == source.size() - i)
+          return {};
+        i = source.size() - tail.size();
+      }
+      if (i == source.size())
+        return {};
+      if (source[i].is("(") || source[i].is("{"))
+        return source.first(i);
+      if (!source[i++].is("::"))
+        return {};
+    }
+  }
+
+  bool conversion_target(DependentValue &node, std::span<const Token> target,
+                         bool functional) {
+    if (target.empty())
+      return false;
+    auto tp = target.size() == 1 && target[0].id()
+                  ? std::ranges::find(def.params, target[0].text,
+                                      &TemplateParam::name)
+                  : def.params.end();
+    if (tp != def.params.end()) {
+      if (!tp->type || tp->template_params)
+        return false;
+      auto slot = size_t(tp - def.params.begin());
+      if (tp->pack && !record_pack(slot))
+        return false;
+      node.cast_param = slot;
+    } else if (auto alias = compact_alias(def, *this, target)) {
+      node.cast_param = alias->type_param;
+      node.cast_kind = alias->scalar_type;
+    } else if (target.size() == 1 && target.front().is("void")) {
+      node.cast_kind = K::Void;
+    } else if (auto sk = DependentValue::parse_scalar_type(target)) {
+      node.cast_kind = *sk;
+    } else if (auto use =
+                   type_use(target, value_module(def), nullptr, true, true)) {
+      auto &t = DependentValue::pattern_type(use);
+      if (functional && !t.member_path.empty() &&
+          !target.front().is("typename"))
+        return false;
+      if (t.fixed && t.fixed->k != K::Null && t.layers.empty() &&
+          t.cv == DependentType::Cv{} &&
+          !DependentValue::scalar_name(t.fixed->k).empty())
+        node.cast_kind = t.fixed->k;
+      else
+        node.type_query = std::move(use);
+    } else {
+      if (functional)
+        return false;
+      auto t = DependentValue::lookup_enum_type(ctx, def, target, node.loc);
+      if (!t)
+        return false;
+      node.cast_kind = K::Enum;
+      node.enum_type = t;
+      node.enum_name = string(ModuleVisibility::relative(t->name));
+    }
+    node.op = "cast";
+    node.functional_cast = functional;
+    return true;
   }
 
   bool concept_argument(std::span<const Token> tokens, string_view prefix,
@@ -1914,71 +2006,33 @@ struct ValueReader : ValueScope {
       auto targets = arguments(input);
       if (targets.size() != 1 || targets.front().empty())
         return {};
-      auto &target_toks = targets.front();
-      // Record packs in source order. The module reader visits the
-      // target before the operand when validating an enclosing fold.
-      auto tp = target_toks.size() == 1 && target_toks[0].id()
-                    ? std::ranges::find(def.params, target_toks[0].text,
-                                        &TemplateParam::name)
-                    : def.params.end();
-      node->op = "cast";
-      if (tp != def.params.end() && tp->type && !tp->template_params) {
-        auto slot = size_t(tp - def.params.begin());
-        if (tp->pack && !record_pack(slot))
-          return {};
-        node->cast_param = slot;
-      } else if (auto alias = compact_alias(def, *this, target_toks)) {
-        node->cast_param = alias->type_param;
-        node->cast_kind = alias->scalar_type;
-      } else if (target_toks.size() == 1 && target_toks.front().is("void")) {
-        node->cast_kind = K::Void;
-      } else if (auto sk = DependentValue::parse_scalar_type(target_toks)) {
-        node->cast_kind = *sk;
-      } else if (auto target =
-                     type_use(target_toks, value_module(def), nullptr, true)) {
-        node->type_query = std::move(target);
-      } else {
-        auto t =
-            DependentValue::lookup_enum_type(ctx, def, target_toks, token.loc);
-        if (!t)
-          return {};
-        node->cast_kind = K::Enum;
-        node->enum_type = t;
-        node->enum_name = string(ModuleVisibility::relative(t->name));
-      }
+      if (!conversion_target(*node, targets.front(), false))
+        return {};
       if (input.empty() || !next().is("("))
         return {};
       node->left = conditional(depth + 1);
       if (!node->left || input.empty() || !next().is(")"))
         return {};
     } else if (token.id() || token.is("::")) {
-      bool is_func_cast = false;
-      if (!input.empty() && input.front().is("(")) {
-        auto target = source.first(1);
-        if (auto alias = compact_alias(def, *this, target)) {
-          node->cast_param = alias->type_param;
-          node->cast_kind = alias->scalar_type;
-        } else if (auto sk = DependentValue::parse_scalar_type(target)) {
-          node->cast_kind = *sk;
-        } else if (std::ranges::find(method_params, token.text) ==
-                   method_params.end()) {
-          auto tp =
-              std::ranges::find(def.params, token.text, &TemplateParam::name);
-          if (tp != def.params.end() && tp->type && !tp->pack &&
-              !tp->template_params)
-            node->cast_param = size_t(tp - def.params.begin());
-        }
-        if (node->cast_param || node->cast_kind) {
-          is_func_cast = true;
-          next();
-          node->left = conditional(depth + 1);
-          if (!node->left || input.empty() || !next().is(")"))
+      if (auto target = conversion_name(source);
+          conversion_target(*node, target, true)) {
+        input = source.subspan(target.size());
+        if (input.front().is("{")) {
+          node->left = initializer(depth + 1, true);
+          if (!node->left)
             return {};
-          node->op = "cast";
-          node->functional_cast = true;
+        } else {
+          next();
+          if (!call_arguments(node->call_args, depth))
+            return {};
+          // Preserve the single-operand representation of older interfaces.
+          if (node->call_args.size() == 1 &&
+              node->call_args.front()->op != "pack-expansion") {
+            node->left = std::move(node->call_args.front());
+            node->call_args.clear();
+          }
         }
-      }
-      if (!is_func_cast) {
+      } else {
         auto mp = (input.empty() || !input.front().is("::"))
                       ? std::ranges::find(method_params, token.text)
                       : method_params.end();
@@ -4218,7 +4272,14 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       if (!method_bindings || index >= method_bindings->size() ||
           !(*method_bindings)[index].value)
         return failure("unbound method parameter", "E.template", node.loc);
-      return (*method_bindings)[index].value;
+      auto value = (*method_bindings)[index].value;
+      // The binding describes the declaration, while conversions and other
+      // diagnostics belong to this use. Keep the other uses independent.
+      if (value->kind == N::Name && value->var) {
+        value = &ctx.nodes.emplace_back(*value);
+        value->loc = node.loc;
+      }
+      return value;
     }
     if (node.parameter) {
       auto index = *node.parameter;
@@ -4244,7 +4305,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
                        node.loc);
       return value;
     }
-    if (!node.left) {
+    if (!node.left && node.op.empty()) {
       if (node.literal_kind == K::Enum) {
         if (!node.enum_type)
           return failure("unresolved enumeration constant in template pattern",
@@ -4275,7 +4336,7 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
                        node.loc);
       }
     }
-    if (node.op == "cast" && node.left) {
+    if (node.op == "cast" && (node.functional_cast || node.left)) {
       Ty target = nullptr;
       if (node.type_query) {
         auto formed = form_type(node.type_query);
@@ -4304,26 +4365,45 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
       try {
         if (!target->ref() && target->k != K::Void) {
           p.complete_class(target, node.loc);
-          if (target->incomplete() || (!target->scalar() && !target->object()))
+          // Functional conversions use the ordinary initializer, including
+          // its diagnostics at the opening brace for an incomplete class.
+          if (!node.functional_cast &&
+              (target->incomplete() ||
+               (!target->scalar() && !target->object())))
             return failure("invalid cast target type", "E.template", node.loc);
         }
-        auto inner = self_fn(self_fn, *node.left);
-        if (!inner)
-          return inner;
-        auto convert = [&] {
-          if (node.functional_cast) {
-            p.require_destructor(target, node.loc);
-            if (target->object())
-              return p.construct(target, {*inner}, node.loc);
-            return p.convert(*inner, target, Parser::Conversion::Explicit);
-          }
-          return p.named_cast(Token{Kind::Id, "static_cast", node.loc}, *inner,
-                              target);
-        };
-        auto result = convert();
+        Expr inner = nullptr;
+        Expr result;
+        if (node.functional_cast) {
+          p.require_destructor(target, node.loc);
+          Args args;
+          Expr braces = nullptr;
+          if (node.left && node.left->is_init) {
+            braces = env.initializer(*node.left);
+          } else if (node.left) {
+            auto value = self_fn(self_fn, *node.left);
+            if (!value)
+              return value;
+            args.push_back(*value);
+          } else if (auto expanded = call_arguments(args); !expanded)
+            return std::unexpected(expanded.error());
+          if (args.size() == 1)
+            inner = args.front();
+          else if (braces && braces->children.size() == 1)
+            inner = braces->children.front();
+          result = p.functional_conversion(target, node.loc, std::move(args),
+                                           braces);
+        } else {
+          auto value = self_fn(self_fn, *node.left);
+          if (!value)
+            return value;
+          inner = *value;
+          result = p.named_cast(Token{Kind::Id, "static_cast", node.loc}, inner,
+                                target);
+        }
         // A no-op cast can share the node of an argument used again
         // elsewhere in the body. Only the cast has the target dependence.
-        if (result == *inner)
+        if (result == inner)
           result = &ctx.nodes.emplace_back(*result);
         result->type_dependence =
             node.cast_param || (node.type_query &&
@@ -4332,6 +4412,8 @@ Result<Expr> DependentValue::substitute(const ValueSubstitution &env) const {
                 : TypeDependence::Independent;
         return result;
       } catch (const Error &e) {
+        if (node.functional_cast)
+          return std::unexpected(e);
         return failure(e.what(), e.code.empty() ? "E.cast.static" : e.code,
                        node.loc);
       }

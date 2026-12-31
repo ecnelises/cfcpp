@@ -98,11 +98,11 @@ std::optional<DependentType> TemplateMatch::template_reference(
   return {};
 }
 
-// Bind a non-dependent class name before the importing context can
+// Bind a non-dependent type name before the importing context can
 // introduce a different declaration with that spelling. An unbound or
 // dependent nested-name-specifier still requires the full type parser.
-Ty TemplateMatch::fixed_class(Context &ctx, const Template &def,
-                              std::span<const Token> &tokens) {
+Ty TemplateMatch::fixed_named_type(Context &ctx, const Template &def,
+                                   std::span<const Token> &tokens) {
   if (def.owner || def.is_concept || def.guide || def.constructor)
     return nullptr;
   size_t end = tokens.front().is("::") ? 1 : 0;
@@ -126,6 +126,10 @@ Ty TemplateMatch::fixed_class(Context &ctx, const Template &def,
   auto t = lexical.lookup_type(name, false, &tokens.front().loc);
   if (!t || t != t->plain)
     return nullptr;
+  if (t->k != K::Null && !DependentValue::scalar_name(t->k).empty()) {
+    tokens = tokens.subspan(end);
+    return t;
+  }
   if (t->k == K::Enum) {
     if (t->unit_local || t->name.contains(".__local."))
       return nullptr;
@@ -552,7 +556,7 @@ DependentType::parse(Context &ctx, const Template &def,
     result.nested = TemplateMatch::nested_application(ctx, def, tokens, depth,
                                                       expansion, names);
     if (!result.nested) {
-      result.fixed = TemplateMatch::fixed_class(ctx, def, tokens);
+      result.fixed = TemplateMatch::fixed_named_type(ctx, def, tokens);
       if (!result.fixed)
         return {};
     }
@@ -822,7 +826,7 @@ ValuePattern canonical(ValuePattern value, const PatternArgs *bindings,
         return *p;
     return {};
   }
-  if (value->pack_size_param || value->type_query)
+  if (value->pack_size_param || value->type_query || value->op == "cast")
     return !bindings ? value : ValuePattern{};
   if (value->type_query_param) {
     if (!bindings)
@@ -869,8 +873,8 @@ ValuePattern canonical(ValuePattern value, const PatternArgs *bindings,
   // [temp.type] Fixed operands may arise after remapping an alias.
   // Fold from the leaves so shared argument graphs stay bounded.
   auto number = [](const ValuePattern &p) {
-    return !p || (!p->parameter && !p->type_query_param && !p->type_query &&
-                  !p->pack_size_param && !p->left);
+    return !p || (p->op.empty() && !p->parameter && !p->type_query_param &&
+                  !p->type_query && !p->pack_size_param && !p->left);
   };
   if (number(result->left) && number(result->right)) {
     auto formed = result->substitute(state.ctx, {}, {});

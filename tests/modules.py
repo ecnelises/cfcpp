@@ -164,7 +164,9 @@ int read_key(View<Key>& view) { return view.read(); }
                     self.write("handles.cppm", prefix + client + complete + private)
                     self.check_result(*flags, "handles.cppm", "use.cpp")
                     self.write("handles.cppm", prefix + client + private + complete)
-                    self.diagnostic("E.sema", *flags, "--precompile", "handles.cppm")
+                    error = self.diagnostic("E.sema", *flags, "--precompile", "handles.cppm")
+                    self.assertEqual(error["location"],
+                                     {"file": "handles.cppm", "line": 4, "column": 24})
                     self.write("handles.cppm", prefix + client)
                     self.diagnostic("E.sema", *flags, "-fsyntax-only", "handles.cppm", "use.cpp")
                     # A request originating inside the private fragment can
@@ -5063,6 +5065,57 @@ int main() { return run(N::X{}); }
                     self.write("bad.cfmi", json.dumps(image))
                     self.diagnostic("E.module.image", "-std=c++20", "--target=vm",
                                     "-fsyntax-only", "--module-file=bad.cfmi", case + ".cpp")
+
+        def test_semantic_construction(self):
+            for part in ("target", "args", "list"):
+                with self.subTest(part=part):
+                    self.check_semantic_program("semantic_construct_" + part,
+                                                "semantic-construct-" + part)
+
+        def test_semantic_construction_arguments(self):
+            flags = ("--target=vm", "-std=c++20")
+            self.fixture("semantic_construct_args.cppm")
+            self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                        "semantic_construct_args.cppm", "-o", "api.cfmi")
+            (self.path / "semantic_construct_args.cppm").unlink()
+            for expr, code in (("make_value<int>(1, 2)", "E.sema"),
+                               ("make_value<int &>()", "E.type.reference"),
+                               ("make_value<X>()", "E.overload.deleted"),
+                               ("integer<int>(1.5)", "E.init.narrowing")):
+                with self.subTest(expr=expr):
+                    self.write("bad.cpp", "import semantic_construct_args;\n"
+                               "struct X { X() = delete; };\n"
+                               f"int main() {{ {expr}; }}")
+                    error = self.diagnostic(code, *flags, "--module-file=api.cfmi",
+                                            "-fsyntax-only", "bad.cpp")
+                    if code == "E.init.narrowing":
+                        self.assertEqual(error["location"],
+                                         {"file": "semantic_construct_args.cppm",
+                                          "line": 7, "column": 12})
+
+            image = json.loads((self.path / "api.cfmi").read_text())
+            unit, = image["units"]
+            self.assertNotIn("tokens", unit)
+            exprs = {t["name"]: t["function"]["return_expr"]
+                     for t in unit["declarations"]["templates"]}
+            make = exprs["make_value"]
+            arg, = make["arguments"]
+            self.assertEqual((make["kind"], arg["kind"]), ("cast", "pack-expansion"))
+            self.assertEqual(exprs["zero"]["right"]["arguments"], [])
+            self.assertTrue(exprs["zero"]["left"]["value"]["direct"])
+            self.write("use.cpp", "import semantic_construct_args;")
+            bad_list = {**exprs["integer"]["value"], "direct": False}
+            for change in ({"arguments": [arg] * 17}, {"arguments": [bad_list]},
+                           {"arguments": [{**arg, "pack": 99}]},
+                           {"value": bad_list}, {"index": 1}):
+                with self.subTest(change=change):
+                    saved = make.copy()
+                    make.update(change)
+                    self.write("bad.cfmi", json.dumps(image))
+                    make.clear()
+                    make.update(saved)
+                    self.diagnostic("E.module.image", *flags, "--module-file=bad.cfmi",
+                                    "-fsyntax-only", "use.cpp")
 
         def test_semantic_functional_casts(self):
             self.check_semantic_program("functional_casts", "semantic-functional-casts")

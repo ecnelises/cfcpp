@@ -1002,7 +1002,8 @@ std::shared_ptr<DependentValue> PatternReader::value(
             template_reference(row, visible, TemplateKind::Type);
       } else {
         bool declarator = category == "parameter" || category == "type";
-        bool fixed = category == "type" && node->callee_index;
+        bool fixed =
+            category == "type" && (node->callee_index || node->op == "cast");
         require(fixed || category == "class" || category == "alias" ||
                 category == "template-param" ||
                 (query && class_context && category == "self") ||
@@ -1545,7 +1546,7 @@ std::shared_ptr<DependentValue> PatternReader::value(
     } else if (kind == "cast") {
       node->op = "cast";
       if (!part.get("functional").null()) {
-        require(part.at("functional").boolean() && part.get("target").null() &&
+        require(part.at("functional").boolean() &&
                 part.get("enum_type").null());
         node->functional_cast = true;
       }
@@ -1571,7 +1572,21 @@ std::shared_ptr<DependentValue> PatternReader::value(
         require(sk.has_value() && *sk != K::Null);
         node->cast_kind = *sk;
       }
-      node->left = self(self, part.at("value"), depth + 1);
+      if (!part.get("arguments").null()) {
+        require(node->functional_cast && part.get("value").null());
+        auto &args = part.at("arguments").array();
+        require(args.size() <= 16);
+        for (auto &a : args) {
+          auto value =
+              self(self, a, depth + 1, false, false, false, false, true);
+          require(!value->is_init);
+          node->call_args.push_back(std::move(value));
+        }
+      } else {
+        node->left = self(self, part.at("value"), depth + 1);
+        require(!node->left->is_init ||
+                (node->functional_cast && node->left->direct_init));
+      }
     } else if (kind == "dot-destroy" || kind == "arrow-destroy") {
       node->op = kind == "dot-destroy" ? ".~" : "->~";
       node->qualified_destroy = part.at("qualified").boolean();

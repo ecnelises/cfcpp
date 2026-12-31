@@ -991,7 +991,7 @@ DependentClass::parse(Context &ctx, const Template &def,
                             size_t(end - (members.begin() + 2)));
       if (span.empty())
         return {};
-      Ty t = TemplateMatch::fixed_class(ctx, def, span);
+      Ty t = TemplateMatch::fixed_named_type(ctx, def, span);
       if (!t || t->k != K::Enum || !span.empty() ||
           !ctx.enumerators.contains(t->plain))
         return {};
@@ -3206,12 +3206,13 @@ void emit_canonical_value(Tokens &out, const Template &def,
     out.push_back({Kind::Punct, "(", v.loc});
     emit_canonical_value(out, def, *v.left);
     out.push_back({Kind::Punct, ")", v.loc});
-  } else if (v.op == "cast" && v.left) {
-    // Use the equivalent C-style spelling for a functional cast. A
-    // compact scalar alias can expand to several type specifiers here.
-    if (v.functional_cast)
+  } else if (v.op == "cast" && (v.functional_cast || v.left)) {
+    // A single parenthesized operand has the equivalent C-style spelling,
+    // including when a scalar alias expands into several specifiers.
+    bool single = v.functional_cast && v.left && !v.left->is_init;
+    if (single)
       out.push_back({Kind::Punct, "(", v.loc});
-    else {
+    else if (!v.functional_cast) {
       emit_canonical_id(out, "static_cast", v.loc);
       out.push_back({Kind::Punct, "<", v.loc});
     }
@@ -3226,10 +3227,22 @@ void emit_canonical_value(Tokens &out, const Template &def,
     else if (v.cast_kind)
       emit_canonical_qualified(
           out, string(DependentValue::scalar_name(*v.cast_kind)), v.loc);
-    out.push_back({Kind::Punct, v.functional_cast ? ")" : ">", v.loc});
-    out.push_back({Kind::Punct, "(", v.loc});
-    emit_canonical_value(out, def, *v.left);
-    out.push_back({Kind::Punct, ")", v.loc});
+    if (single || !v.functional_cast)
+      out.push_back({Kind::Punct, single ? ")" : ">", v.loc});
+    if (v.left && v.left->is_init)
+      emit_canonical_value(out, def, *v.left);
+    else {
+      out.push_back({Kind::Punct, "(", v.loc});
+      if (v.left)
+        emit_canonical_value(out, def, *v.left);
+      else
+        for (size_t i = 0; i < v.call_args.size(); ++i) {
+          if (i)
+            out.push_back({Kind::Punct, ",", v.loc});
+          emit_canonical_value(out, def, *v.call_args[i]);
+        }
+      out.push_back({Kind::Punct, ")", v.loc});
+    }
   } else if (!v.callee_name.empty() &&
              (!v.is_member_call || ((v.op == "." || v.op == "->") && v.left))) {
     if (v.is_member_call) {

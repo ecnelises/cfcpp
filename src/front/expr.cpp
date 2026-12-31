@@ -1003,41 +1003,10 @@ Expr Parser::primary() {
       return initialize(type, init, list_init);
     }
     require_destructor(type, t.loc);
-    if (type->k == K::Void) {
-      // [expr.type.conv] A single parenthesized expression is a cast.
-      // Otherwise only an empty initializer (after expansion) is valid.
-      bool braces = is("{");
-      Args args;
-      if (braces)
-        args = braced()->children;
-      else {
-        need("(");
-        args = list(")");
-      }
-      if (args.empty())
-        return cast.mark(ctx.literal(t.loc, ty[K::Void], 0));
-      if (!braces && args.size() == 1 &&
-          !(args.front()->kind == N::Init && !args.front()->type))
-        return cast.mark(
-            convert(args.front(), ty[K::Void], Conversion::Explicit));
-      diagnostic(t.loc, "invalid initializer in conversion to void",
-                 "E.type.conversion");
-    }
     if (is("{"))
-      return cast.mark(direct_list(type, braced()));
-    if (take("(")) {
-      auto args = list(")");
-      if (type->array())
-        diagnostic(t.loc, "parenthesized type conversion to an array",
-                   "E.type.array");
-      if (type->object())
-        return cast.mark(construct(type, args, t.loc));
-      if (args.empty())
-        return cast.mark(ctx.literal(t.loc, type, type->zero_bits()));
-      if (args.size() != 1)
-        diagnostic(t.loc, "expected a single expression");
-      return cast.mark(convert(args[0], type, Conversion::Explicit));
-    }
+      return cast.mark(functional_conversion(type, t.loc, {}, braced()));
+    if (take("("))
+      return cast.mark(functional_conversion(type, t.loc, list(")"), nullptr));
     error("expected a functional cast or braced initialization");
   }
   if (!t.id() && !is("::"))
@@ -1046,6 +1015,36 @@ Expr Parser::primary() {
   auto name = qualified_id(true, nullptr, &component, &qualifier);
   return named_expression(name, component);
 }
+// [expr.type.conv] Delay choosing the initialization rule until both the
+// target and the number of arguments after pack expansion are known.
+Expr Parser::functional_conversion(Ty type, const Loc &loc, Args args,
+                                   Expr braces) {
+  if (type->k == K::Void) {
+    if (braces ? braces->children.empty() : args.empty())
+      return ctx.literal(loc, ty[K::Void], 0);
+    if (!braces && args.size() == 1 &&
+        !(args.front()->kind == N::Init && !args.front()->type))
+      return convert(args.front(), ty[K::Void], Conversion::Explicit);
+    diagnostic(loc, "invalid initializer in conversion to void",
+               "E.type.conversion");
+  }
+  if (braces)
+    return direct_list(type, braces);
+  if (type->array())
+    diagnostic(loc, "parenthesized type conversion to an array",
+               "E.type.array");
+  if (type->object())
+    return construct(type, std::move(args), loc);
+  if (args.empty()) {
+    if (type->ref())
+      diagnostic(loc, "a reference requires an initializer", "E.type.reference");
+    return ctx.literal(loc, type, type->zero_bits());
+  }
+  if (args.size() != 1)
+    diagnostic(loc, "expected a single expression");
+  return convert(args.front(), type, Conversion::Explicit);
+}
+
 Expr Parser::postfix(Expr e) {
   for (;;) {
     auto t = peek();

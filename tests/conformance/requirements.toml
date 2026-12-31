@@ -10020,3 +10020,11 @@ support = "partial"
 positive = ["modules/semantic-value-id", "modules/semantic-value-predicate"]
 negative = ["modules/semantic-value-private", "modules/semantic-value-reject", "modules/semantic-value-missing"]
 boundary = ["modules/semantic-value-expansion", "modules/semantic-value-visibility", "modules/semantic-value-bridge"]
+
+[functional-conversion-instantiation]
+clause = "expr.type.conv"
+claim = "Apply functional conversion rules after type substitution and argument expansion, retaining direct-list and parenthesized forms across import."
+support = "partial"
+positive = ["modules/semantic-construct-target", "modules/semantic-construct-list"]
+negative = ["diagnostics/functional-pack-empty-reference", "diagnostics/functional-pack-list-narrowing", "diagnostics/functional-pack-excess-arguments"]
+boundary = ["modules/semantic-construct-args"]

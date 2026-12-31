@@ -498,7 +498,7 @@ packs, overloads, mixed
 non-template overloads, and braced aggregate returns. Partial class
 and variable template specializations (with pointer, array-bound,
 repeated-parameter, and constrained patterns), and `static_cast`,
-single-token scalar/template-parameter functional casts, dependent
+functional conversions with parentheses or braces, dependent
 `T::member` static constants and enumerators, concept-ids, variable template-ids,
 module-local function template calls (deduced and with explicit template
 arguments) and overloaded free functions, member access (`.`), arrow
@@ -749,6 +749,23 @@ cover both edits through a re-export, switching modes and a failed update.
 Changing a hidden alias default can also change an instantiation in
 another module. The builder tracks that dependency even if the export
 index is unchanged.
+
+### Functional conversions
+
+The declaration image carries the [conversion target](../tests/conformance/cases/modules/semantic-construct-target.cpp)
+as a scalar, a parameter position or a bound type pattern. It preserves
+the [initializer clauses](../tests/conformance/cases/modules/semantic-construct-list.cpp)
+and distinguishes direct-list-initialization from a parenthesized
+argument list. A single parenthesized expression keeps the original
+one-operand encoding. Empty and multi-argument forms, including an
+[argument expansion](../tests/conformance/cases/modules/semantic-construct-args.cpp),
+carry a sequence. Both parsers call the same conversion routine after
+substitution, when the target and the argument count are known.
+
+The [module tests](../tests/modules.py) also check deleted constructors,
+empty reference initialization, excess arguments and narrowing with no
+provider source available. Unrepresented declarators and expressions
+still require token replay.
 
 ### Variable template applications
 
