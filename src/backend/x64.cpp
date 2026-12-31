@@ -153,13 +153,14 @@ struct X64 : Encoder {
     bytes({0x0f, load ? 0x10u : 0x11u});
     memory(reg, base, offset);
   }
-  // Transfer full SIMD values, including integer lanes, without imposing
-  // alignment on the address supplied by the caller. These operands use
+  // Transfer full SIMD values using unaligned memory operands. Only
+  // the SSE form also needs an extended base register for block copies.
   // RAX or RSP as their base and only the low six vector registers.
   void vector_memory(bool load, int reg, int base, int offset, int width) {
-    if (width == 16)
+    if (width == 16) {
+      rex(false, reg, base);
       out.u8(0x0f); // MOVUPS
-    else if (width == 32)
+    } else if (width == 32)
       bytes({0xc5, 0xfc}); // VEX.256 VMOVUPS
     else
       bytes({0x62, 0xf1, 0x7c, 0x48}); // EVEX.512 VMOVUPS
@@ -380,7 +381,7 @@ struct X64 : Encoder {
       return false;
     uint64_t offset = normalize(delta->imm, delta->type);
     if (x.op == Sub)
-      offset = -offset;
+      offset = uint64_t(0) - offset;
     if (!fits_disp32(offset))
       return false;
     note(use);
@@ -422,17 +423,109 @@ struct X64 : Encoder {
       fail("internal x64 short jump out of range");
     out.patch(p, out.pos() - p - 1, 1);
   }
+  // Access exactly width bytes. The small transfers use RDX and R10, so
+  // the byte forms always denote low registers even without a REX prefix.
+  void chunk(bool load, int reg, int offset, int width) {
+    if (width == 2)
+      out.u8(0x66);
+    int base = load ? cx : ax;
+    rex(width == 8, reg, base);
+    out.u8((load ? 0x8a : 0x88) + (width != 1));
+    memory(reg, base, offset);
+  }
+  void fill_value(int value, int width) {
+    const auto *def = recipe(value);
+    constexpr uint64_t repeat = 0x0101010101010101ull;
+    if (def && def->op == Const) {
+      uint64_t pattern = uint8_t(def->imm) * repeat;
+      if (width == 16 && !pattern) {
+        bytes({0x66, 0x0f, 0xef, 0xc0}); // pxor xmm0,xmm0
+        return;
+      }
+      literal(width == 8 ? pattern : uint32_t(pattern), dx);
+    } else if (width == 1)
+      get(value, dx);
+    else {
+      get(value, cx);
+      literal(width == 8 ? repeat : uint32_t(repeat), dx);
+      bytes({0x48, 0x0f, 0xaf, 0xd1}); // imul rdx,rcx
+    }
+    if (width == 16) {
+      bytes({0x66, 0x0f, 0x6e, 0xc2});    // movd xmm0,edx
+      bytes({0x66, 0x0f, 0x70, 0xc0, 0}); // pshufd xmm0,xmm0,0
+    }
+  }
   void copy(const Inst &x) {
+    bool load = x.op == Copy;
+    int n = int(x.imm);
+    int width = n >= 16 ? 16 : int(std::bit_floor(unsigned(n)));
     get(x.args[0]);
-    get(x.args[1], cx);
-    literal(x.imm, dx);
-    int loop = out.pos();
-    if (x.op == Copy)
-      bytes({0x44, 0x8a, 0x11, 0x44, 0x88, 0x10, 0x48, 0xff, 0xc1});
+    if (load)
+      get(x.args[1], cx);
     else
-      bytes({0x88, 0x08});
-    bytes({0x48, 0xff, 0xc0, 0x48, 0xff, 0xca, 0x75});
+      fill_value(x.args[1], width);
+
+    // Like the VM, snapshot the source before changing the destination.
+    // The last chunk may intersect the first but never crosses the end.
+    if (n < 16) {
+      if (load) {
+        chunk(true, dx, 0, width);
+        if (n != width)
+          chunk(true, 10, n - width, width);
+      }
+      chunk(false, dx, 0, width);
+      if (n != width)
+        chunk(false, load ? 10 : dx, n - width, width);
+      return;
+    }
+    if (n <= 64) {
+      int count = (n + 15) / 16;
+      if (load)
+        for (int i = 0; i < count; ++i)
+          vector_memory(true, i, cx, std::min(i * 16, n - 16), 16);
+      for (int i = 0; i < count; ++i)
+        vector_memory(false, load ? i : 0, ax, std::min(i * 16, n - 16), 16);
+      return;
+    }
+
+    // Walk away from the unconsumed input. Save the last partial block
+    // first, including any bytes from the adjacent full block. R11 keeps
+    // its output address, RDX the stride, and R10D the full block count.
+    int tail = n % 16;
+    literal(n / 16, 10);
+    if (load) {
+      literal(16, dx);
+      if (tail) {
+        vector_memory(true, 1, cx, n - 16, 16);
+        bytes({0x4c, 0x8d}); // lea r11,[rax+n-16]
+        memory(11, ax, n - 16);
+      }
+      bytes({0x48, 0x39, 0xc8}); // cmp rax,rcx
+      int forward = skip(0x76);  // jbe
+      if (tail) {
+        vector_memory(true, 1, cx, 0, 16);
+        move_gp(11, ax);
+      }
+      for (int base : {ax, cx}) {
+        bytes({0x48, 0x8d});
+        memory(base, base, n - 16);
+      }
+      bytes({0x48, 0xf7, 0xda}); // neg rdx
+      here(forward);
+    }
+    int loop = out.pos();
+    if (load)
+      vector_memory(true, 0, cx, 0, 16);
+    vector_memory(false, 0, ax, 0, 16);
+    if (load)
+      bytes({0x48, 0x01, 0xd0, 0x48, 0x01, 0xd1}); // advance both by rdx
+    else
+      bytes({0x48, 0x83, 0xc0, 16}); // add rax,16
+    bytes({0x41, 0xff, 0xca, 0x75}); // dec r10d / jnz
     out.u8(loop - int(out.pos()) - 1);
+    if (tail)
+      vector_memory(false, load ? 1 : 0, load ? 11 : ax, load ? 0 : tail - 16,
+                    16);
   }
   void va_start_cursor(const Inst &x) {
     get(x.args[0], cx);

@@ -99,6 +99,66 @@ def large_coff(target, count):
                       separators=(",", ":"))
 
 
+def block_transfers():
+    """Compare every byte, including guard regions, against a snapshot copy."""
+    code = []
+
+    def op(name, ty=None, *args, **kw):
+        ins = dict(op=name, args=list(args), **kw)
+        if ty:
+            ins.update(type=ty, id=len(code) + 1)
+        code.append(ins)
+        return len(code)
+
+    start = op("addr", "ptr", symbol="storage")
+    expected = op("addr", "ptr", symbol="expected")
+    pattern = op("load", "u8", start)
+    zero = op("const", "u8", imm=0)
+
+    def at(offset):
+        return op("add", "ptr", start, op("const", "i64", imm=offset))
+
+    before = bytearray([0xa6])
+    after = before.copy()
+    for n in (1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 23, 29, 31, 32, 33,
+              47, 48, 49, 63, 64, 65, 79, 80, 81, 127, 128, 129, 257):
+        for delta in (-3, -1, 0, 1, 3, n + 1):
+            payload = bytes((37 * k + 13) % 256 for k in range(n + abs(delta) + 9))
+            source = len(before) + 4 + max(0, -delta)
+            dest = source + delta
+            before.extend(payload)
+            after.extend(payload)
+            after[dest:dest+n] = before[source:source+n]
+            op("copy", None, at(dest), at(source), imm=n)
+        for value, byte in ((zero, 0), (pattern, before[0])):
+            dest = len(before) + 1
+            before.extend(b"!" * (n + 3))
+            after.extend(b"!" + bytes([byte]) * n + b"!!")
+            op("fill", None, at(dest), value, imm=n)
+
+    cursor = op("alloc", "ptr", imm=8, extra=8)
+    op("store", None, cursor, op("const", "i64", imm=0))
+    op("label", imm=1)
+    pos = op("load", "i64", cursor)
+    actual = op("load", "u8", op("add", "ptr", start, pos))
+    wanted = op("load", "u8", op("add", "ptr", expected, pos))
+    op("branch", None, op("eq", "bool", actual, wanted), imm=2, extra=3)
+    op("label", imm=2)
+    step = op("add", "i64", pos, op("const", "i64", imm=1))
+    op("store", None, cursor, step)
+    end = op("const", "i64", imm=len(before))
+    op("branch", None, op("lt", "bool", step, end), imm=1, extra=4)
+    op("label", imm=3)
+    op("ret", None, op("const", "i32", imm=1))
+    op("label", imm=4)
+    op("ret", None, op("const", "i32", imm=42))
+    main = dict(name="main", params=[], code=code, **{"return": "i32"})
+    return {"format": "cfcpp.ir/1", "functions": [main], "data": [
+        dict(name="storage", bytes=before.hex(), align=1),
+        dict(name="expected", bytes=after.hex(), align=1, readonly=True)
+    ]}
+
+
 def make_suite(tool, loop):
     class Backend(unittest.TestCase):
         def test_machine_types(self):
@@ -984,6 +1044,26 @@ int main() {
                             if native:
                                 exe = Path(tmp) / "operands.exe"
                                 tool("", *flags, obj, "-o", exe)
+                                self.assertEqual(subprocess.run([exe], timeout=10).returncode, 42)
+
+        def test_x64_block_transfers(self):
+            module = block_transfers()
+            host = host_target(tool)
+            with tempfile.TemporaryDirectory() as tmp:
+                for target in ("vm", "x86_64-windows-gnu", "x86_64-windows-msvc", "x86_64-linux"):
+                    ir = json.dumps(module | dict(target=target))
+                    for level in ("-O0", "-O2"):
+                        with self.subTest(target=target, level=level):
+                            optimized = tool("opt", level, "-", input=ir)
+                            if target == "vm":
+                                self.assertEqual(json.loads(tool("vm", input=optimized))["result"], 42)
+                                continue
+                            obj = Path(tmp) / "blocks.o"
+                            tool("codegen", "-o", obj, input=optimized)
+                            self.assertGreater(obj.stat().st_size, 0)
+                            if runs_natively(host, target):
+                                exe = Path(tmp) / "blocks.exe"
+                                tool("", "--target=" + target, "-ffreestanding", obj, "-o", exe)
                                 self.assertEqual(subprocess.run([exe], timeout=10).returncode, 42)
 
         def test_x64_incoming_homes(self):
