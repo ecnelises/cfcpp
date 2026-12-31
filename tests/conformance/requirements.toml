@@ -9438,3 +9438,27 @@ support = "partial"
 positive = ["language/empty-binding-array", "language/empty-binding-row", "language/empty-binding-function"]
 negative = ["diagnostics/empty-binding-call-end", "diagnostics/empty-binding-call-null", "diagnostics/empty-binding-indirect", "diagnostics/empty-binding-call-class", "diagnostics/empty-binding-result-end", "diagnostics/empty-binding-result-null", "diagnostics/empty-binding-result-base", "diagnostics/empty-binding-converted-past"]
 boundary = ["language/empty-binding-mutable", "language/empty-binding-assignment", "language/empty-binding-conditional", "language/empty-binding-pointer-end"]
+
+[deduce-template-name-order]
+clause = "temp.deduct.partial"
+claim = "Order function templates by deducing the template name independently from its arguments and retaining repeated bindings."
+support = "partial"
+positive = ["templates/order-template-name-concrete", "templates/order-template-name-fixed-type", "templates/order-template-name-same-template", "templates/order-template-name-same-argument", "templates/order-template-name-repeated", "templates/order-template-name-recursive", "templates/order-template-name-inner", "templates/order-template-name-outer", "templates/order-template-name-pair", "templates/order-template-name-template-argument", "templates/order-template-name-bare", "templates/order-template-name-nested-key", "templates/order-template-name-qualified", "templates/order-template-name-fixed-key", "templates/order-template-name-higher-order", "templates/order-template-name-callback", "templates/order-template-name-alias", "templates/order-template-name-before-constraints"]
+negative = ["diagnostics/order-template-name-crossed-fixed", "diagnostics/order-template-name-crossed-repetition", "diagnostics/order-template-name-crossed-depth", "diagnostics/order-template-name-crossed-pointer", "diagnostics/order-template-name-incomparable", "diagnostics/order-template-name-different-heads"]
+boundary = ["templates/order-template-name-corresponding", "templates/order-template-name-expression"]
+
+[deduce-template-name-pack-and-value]
+clause = "temp.deduct.type"
+claim = "Preserve template name deductions through packs and fixed or dependent constant arguments during partial ordering."
+support = "partial"
+positive = ["templates/order-template-name-values", "templates/order-template-name-same-value", "templates/order-template-name-constant", "templates/order-template-name-value-template", "templates/order-template-name-mixed-arguments", "templates/order-template-name-pack", "templates/order-template-name-pack-prefix", "templates/order-template-name-arity", "templates/order-template-name-pack-pointer"]
+negative = ["diagnostics/order-template-name-crossed-heads", "diagnostics/order-template-name-crossed-pair"]
+boundary = ["templates/order-template-name-zero", "templates/order-template-name-pack-two"]
+
+[partial-specialization-template-name-order]
+clause = "temp.deduct.partial"
+claim = "Deduce template names and arguments structurally when ordering class and variable template partial specializations."
+support = "partial"
+positive = ["templates/order-template-name-class-repeat", "templates/order-template-name-class-nested", "templates/order-template-name-class-key", "templates/order-template-name-class-constraint", "templates/order-template-name-class-value", "templates/order-template-name-class-pack", "templates/order-template-name-variable-repeat", "templates/order-template-name-variable-value", "templates/order-template-name-variable-higher", "templates/order-template-name-variable-alias"]
+negative = ["diagnostics/order-template-name-class-crossed", "diagnostics/order-template-name-class-pointer", "diagnostics/order-template-name-class-incomparable", "diagnostics/order-template-name-variable-pointer", "diagnostics/order-template-name-variable-incomparable"]
+boundary = ["templates/order-template-name-class-empty", "templates/order-template-name-variable-constraint"]

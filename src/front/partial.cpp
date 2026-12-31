@@ -237,6 +237,7 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
       return pointer;
     }
   Pattern type;
+  const vector<TemplateParam> *head = primary ? &primary->params : nullptr;
   for (size_t i = 0; i < form.size(); ++i) {
     auto &token = form[i];
     if (type.name.empty() && !token.is("const") && !token.is("volatile") &&
@@ -295,10 +296,15 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
     } else if (!outer && form.size() == 1 && token.kind == Kind::Number)
       type.name = token.text;
     else if (token.is("<")) {
-      if (type.name.empty() || type.parameter)
+      if (type.name.empty() || (type.parameter && !head))
         return {};
-      if (primary)
-        type.name = primary->name;
+      // [temp.deduct.type] In TT<T> both TT and T are independently
+      // deducible. Represent the template name as the first component of
+      // every template-id, so it shares a binding with a bare TT elsewhere.
+      Pattern name{primary ? primary->name : std::move(type.name)};
+      name.parameter = std::exchange(type.parameter, false);
+      type.name = "<>";
+      type.arguments.push_back(std::move(name));
       Tokens nested;
       int level = 1;
       while (++i < form.size()) {
@@ -323,15 +329,25 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
         type.trailing_pack = arg.back().is("...");
         if (type.trailing_pack)
           arg.pop_back();
+        if (arg.empty())
+          return {};
         size_t position = type.trailing_pack ? 0 : index;
         // [temp.deduct.type] Only a parameter named directly as a
         // constant template argument can be deduced from that argument.
         // Use the declared slot to distinguish e.g. sizeof(T) + 1 from
         // type declarators and template-ids, independent of the operators.
         const TemplateParam *slot = nullptr;
-        if (primary && !primary->params.empty())
-          slot = &primary->params[std::min(type.arguments.size(),
-                                           primary->params.size() - 1)];
+        if (head && !head->empty())
+          slot =
+              &(*head)[std::min(type.arguments.size() - 1, head->size() - 1)];
+        if (slot && slot->template_params && !match.parameter(arg.front())) {
+          // Resolve a fixed template in the declaration's lexical scope.
+          // Its identity has to agree with the head of a separate TT<T>.
+          NormalizedArguments mapped;
+          TemplateMatch::Normalizer normalize{match.parser, match.def, primary,
+                                               mapped};
+          arg = normalize.project(arg, {}, slot);
+        }
         if (slot && !slot->type && !slot->template_params && arg.size() > 1) {
           type.arguments.push_back(non_deduced_pattern(match, arg, position));
           continue;
@@ -362,9 +378,10 @@ std::optional<Pattern> read_type(const TemplateMatch &match, Tokens form,
         return {};
       type.name += "::";
     } else if (auto param = match.parameter(token)) {
-      if (!type.name.empty() || (!param->type && outer) ||
-          param->template_params)
+      if (!type.name.empty() || (!param->type && outer))
         return {};
+      if (param->template_params)
+        head = &*param->template_params;
       type.parameter = true;
       type.name = token.text;
       if (param->pack)
