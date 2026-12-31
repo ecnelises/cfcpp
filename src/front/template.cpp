@@ -1088,8 +1088,8 @@ void Parser::check_definition_names(const Template &def,
     }
     return nullptr;
   };
-  auto is_local = [&](const string &name) {
-    return all_params.contains(name) || local_binding(name, body_end);
+  auto is_local = [&](const string &name, size_t at) {
+    return all_params.contains(name) || local_binding(name, at);
   };
   auto known_type = [&](const string &name) {
     if (auto local = local_binding(name, body_end))
@@ -1529,7 +1529,7 @@ void Parser::check_definition_names(const Template &def,
       if (known_type(tok.text))
         return true;
       return i + 1 < body_end && def.body[i + 1].is("::") &&
-             !is_local(tok.text);
+             !is_local(tok.text, i);
     };
     if (is_decl_start()) {
       size_t k = i;
@@ -1655,11 +1655,37 @@ void Parser::check_definition_names(const Template &def,
           ++k;
           k = skip_nested_type_tail(k);
           saw_type = k > qstart + 1;
-          // Without 'typename', T::value && N may be an expression.
-          if (saw_type && k < body_end &&
-              (def.body[k].is("*") || def.body[k].is("&") ||
-               def.body[k].is("&&")))
+        }
+        if (saw_type && k < body_end &&
+            (def.body[k].is("*") || def.body[k].is("&") ||
+             def.body[k].is("&&"))) {
+          // [temp.res] A known type can introduce a pointer or reference.
+          // Otherwise the operator in e.g. T::value * x does not declare x.
+          auto &root = def.body[qstart];
+          if (!root.is("::") &&
+              (is_tparam(root.text) || is_local(root.text, i) ||
+               (enclosing && enclosing->names.contains(root.text)))) {
             saw_type = false;
+          } else {
+            string path;
+            for (auto q = qstart; q < k; ++q) {
+              auto &part = def.body[q];
+              if (!part.is("::") && (!part.id() || keyword(part.text))) {
+                path.clear();
+                break;
+              }
+              // Resolve aliases at each nested-name-specifier just as
+              // qualified_id does for the same declaration at instantiation.
+              if (part.is("::") && !path.empty())
+                resolve_qualifier(path, def.body[q - 1].loc);
+              path += part.text;
+            }
+            // Template-ids are handled by the namespace check above.
+            saw_type =
+                path.empty()
+                    ? valid_ns
+                    : lookup_type(path, false, &def.body[k - 1].loc) != nullptr;
+          }
         }
       } else {
         while (k < body_end &&
@@ -1881,7 +1907,8 @@ void Parser::check_definition_names(const Template &def,
             def.body[i - 1].is(":]") ||
             (def.body[i - 1].id() && !keyword(def.body[i - 1].text))))) ||
         (tok.id() && !keyword(tok.text) && !is_tparam(tok.text) &&
-         !is_local(tok.text) && i + 1 < body_end && def.body[i + 1].is("::"))) {
+         !is_local(tok.text, i) && i + 1 < body_end &&
+         def.body[i + 1].is("::"))) {
       string ns_path;
       size_t k = i;
       if (tok.is("::")) {
@@ -1941,7 +1968,7 @@ void Parser::check_definition_names(const Template &def,
     if (!tok.id() || keyword(tok.text) || tok.template_parameter ||
         tok.text.starts_with("__") || tok.is("true") || tok.is("false") ||
         tok.is("nullptr") || tok.is("this") || tok.is(unqualified(def.name)) ||
-        is_tparam(tok.text) || is_local(tok.text) ||
+        is_tparam(tok.text) || is_local(tok.text, i) ||
         std::ranges::any_of(local_scopes, &LocalScope::opaque))
       continue;
     // Skip C++20 unqualified template-id calls (P0846R0 ADL template calls).

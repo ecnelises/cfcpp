@@ -613,9 +613,16 @@ Parser::definition_members(const Template &def, View head, View members) const {
     return fixed;
   };
   auto remember = [&](View decl, bool method) {
-    if (decl.empty() ||
-        std::ranges::any_of(decl, [](auto &t) { return t.is("friend"); }))
+    if (decl.empty())
       return;
+    // A friend declared inside a nested class does not make the
+    // enclosing declaration a friend.
+    for (auto &t : decl) {
+      if (t.is("{"))
+        break;
+      if (t.is("friend"))
+        return;
+    }
     // A callable can also be a field, a nested type, or an injected name
     // from a using-declaration. Exclude initializers and function bodies.
     if (decl.size() > 3 && decl[0].is("using") && decl[1].id() &&

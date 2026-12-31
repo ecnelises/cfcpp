@@ -10044,3 +10044,11 @@ support = "partial"
 positive = ["modules/semantic-character-types", "modules/semantic-character-escapes"]
 negative = ["diagnostics/character-null-ordinary", "diagnostics/character-null-dependent", "diagnostics/character-null-multi"]
 boundary = ["modules/semantic-character-lambda", "modules/semantic-character-zero"]
+
+[qualified-declarators-in-template-bodies]
+clause = "temp.res"
+claim = "Distinguish nested type declarators from operators during template definition lookup and respect class and iteration scopes."
+support = "partial"
+positive = ["templates/qualified-decl-range", "templates/qualified-decl-alias", "templates/qualified-decl-reference"]
+negative = ["diagnostics/qualified-decl-product", "diagnostics/qualified-decl-bit", "diagnostics/qualified-decl-logical", "diagnostics/qualified-decl-shadow", "diagnostics/qualified-decl-scope", "diagnostics/qualified-decl-visibility", "diagnostics/qualified-decl-initializer"]
+boundary = ["templates/qualified-decl-hiding", "templates/qualified-decl-friend", "templates/qualified-decl-later"]
