@@ -746,6 +746,18 @@ depend on the host toolchain. The run used the native PDB reader without DIA.
 
 ## Constructors and separate definitions
 
+A [base initializer](../tests/conformance/cases/templates/ctor-base-pack-dual.cpp)
+can depend on a class pack and a constructor template pack. For example,
+`Base<I>(value)...` pairs each index with one value. The parser keeps the
+ellipsis when saving the constructor definition. Instantiation checks
+the pack lengths and selects each constructor separately. A nested
+[forwarding example](../tests/conformance/cases/templates/ctor-base-pack-nested.cpp)
+also expands a separate type list inside each base. Tests include empty
+packs, a following member initializer and out-of-class definitions.
+Eleven sources passed 54 observations per target on the VM and both
+Windows x64 ABIs. The separate cl reference passed 33/33 across the
+three language modes.
+
 An empty list can select a deleted default constructor even when there
 are inherited constructors. Selection of a constructor template for a
 base or member now uses the actual initialization context, including

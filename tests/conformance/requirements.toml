@@ -10161,3 +10161,11 @@ support = "partial"
 positive = ["modules/semantic-part-chain", "modules/semantic-part-record", "modules/semantic-part-object", "modules/semantic-part-alias", "modules/semantic-part-enumerator", "modules/semantic-part-template", "modules/semantic-part-call"]
 negative = ["modules/semantic-part-method-duplicate", "modules/semantic-part-missing-export", "modules/semantic-part-invalid-return", "modules/semantic-part-object-dup", "modules/semantic-part-inconsistent", "modules/semantic-part-wrong-tag"]
 boundary = ["modules/semantic-part-nested", "modules/semantic-part-variable", "modules/semantic-part-constraint", "modules/semantic-part-instance", "modules/semantic-part-member", "modules/semantic-part-class-identity"]
+
+[constructor-initializer-packs]
+clause = "temp.variadic"
+claim = "Keep a base-initializer expansion until both the class and constructor arguments are known, then check lengths and initialize each base."
+support = "partial"
+positive = ["templates/ctor-base-pack-dual", "templates/ctor-base-pack-nested", "templates/ctor-base-pack-braced", "templates/ctor-base-pack-outofline"]
+negative = ["diagnostics/ctor-base-pack-mismatch", "diagnostics/ctor-base-pack-excess", "diagnostics/ctor-base-pack-missing", "diagnostics/ctor-base-pack-nonbase"]
+boundary = ["templates/ctor-base-pack-empty", "templates/ctor-base-pack-trailing", "templates/ctor-base-pack-deferred"]

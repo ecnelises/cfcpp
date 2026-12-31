@@ -2880,6 +2880,10 @@ void Parser::skip_ctor_initializers() {
         group("{", "}");
       else
         group("(", ")");
+      // [temp.variadic] A base initializer can expand both class and
+      // constructor template packs. Preserve the ellipsis in the saved
+      // definition until both sets of arguments are bound.
+      take("...");
     } while (take(","));
   }
 }
