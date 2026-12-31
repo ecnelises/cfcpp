@@ -968,7 +968,11 @@ Expr Parser::conditional(Expr cond, Expr yes, Expr no, Loc loc) {
   bool lvalue = same && yes->lvalue && no->lvalue;
   bool xvalue = same && yes->xvalue && no->xvalue;
   if (!lvalue && !xvalue) {
-    if (yes->type != no->type && classes) {
+    // A class value conversion can select a cv-qualified result while
+    // convert() retains the source expression for copy initialization.
+    // [expr.cond] Only try built-in operator candidates when the arms
+    // still have different types after that conversion.
+    if (yes->type != no->type && classes && !value_conversion) {
       for (auto arm : {&yes, &no})
         if (auto f = conversion_function(*arm, nullptr))
           *arm = invoke(f, {}, *arm, (*arm)->loc);
