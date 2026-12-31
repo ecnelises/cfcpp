@@ -170,9 +170,23 @@ bool fixed_scope(Scope &scope, const Template &head,
                  std::span<const Token> tokens,
                  const NormalizedArguments &source) {
   bool qualified = false;
-  for (auto &tok : tokens) {
-    if (tok.is("..."))
-      return false;
+  for (size_t i = 0; i < tokens.size(); ++i) {
+    auto &tok = tokens[i];
+    if (tok.is("...")) {
+      // A sizeof... query on a bound enclosing pack has a fixed value,
+      // even in a member template. An expansion or a query on this head's
+      // own symbolic pack must remain dependent.
+      if (!i || !tokens[i - 1].is("sizeof") || i + 3 >= tokens.size() ||
+          !tokens[i + 1].is("(") || !tokens[i + 2].id() ||
+          !tokens[i + 3].is(")"))
+        return false;
+      auto &id = tokens[i + 2].text;
+      if (source.packs.contains(id) ||
+          std::ranges::none_of(head.environment, [&](const Scope &outer) {
+            return outer.packs.contains(id);
+          }))
+        return false;
+    }
     if (!qualified && tok.id()) {
       auto slot =
           std::ranges::find(head.params, tok.text, &TemplateParam::name);

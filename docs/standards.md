@@ -45,8 +45,8 @@ document implementation choices, and resolve known counterexamples.
 Record unreviewed areas even if nearby examples pass. A C++26 result
 against N5050 remains specific to that draft.
 
-The [review list](../tests/conformance/requirements.toml) for the current
-test inventory at `1b6ea30b` has 1,315 entries, 140 implemented and
+The [review list](../tests/conformance/requirements.toml) for the
+inventory snapshot at `1b6ea30b` had 1,315 entries, 140 implemented and
 1,175 partial. This is a selected subset. The totals apply edition
 overrides and count a shared requirement once in each applicable edition.
 
@@ -65,6 +65,22 @@ independent module consumers, repeat the bootstrap and exercise external
 projects. Investigate reference differences with reduced examples.
 Keep missing capabilities, unexecuted programs and environment errors
 visible in the report.
+
+### Windows x64 follow-up after the inventory snapshot
+
+The partition using-declaration checks at `86a32f7f` add 41 cases.
+The VM, Windows GNU and Windows MSVC targets each passed 228 observations.
+The 35 positive cases also ran separately after removal of provider
+sources and intermediate images, with 210 passes per target. MSVC as a
+reference passed 111 of 123 checks. It accepted four negative cases in
+each edition involving module-linkage entities in an exported
+using-declaration. See [module.interface](https://eel.is/c++draft/module.interface).
+
+The 73 template ordering and deduction cases at `bf973d10` passed 405
+observations on each target. The MSVC reference passed 216 of 219.
+It rejected [an explicitly supplied alias template](../tests/conformance/cases/templates/order-bound-pack-alias.cpp)
+in all three modes. These targeted results overlap larger runs. They do
+not update the snapshot totals or establish conformance for an edition.
 
 ## Default arguments and calls through class objects on Windows
 

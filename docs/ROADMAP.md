@@ -302,6 +302,12 @@ library requirement with a reproducible example.
   preserve the type of converted constant arguments.
 * [x] Use an explicitly supplied primary or alias when deducing nested
   arguments, including selection among different base templates.
+* [x] Distinguish a typed braced expression from a braced sublist when
+  apportioning initializer clauses to aggregate members.
+* [x] Consume complete labelled statements in discarded constexpr
+  branches and retain fixed local types in member-template lookup.
+* [ ] Complete ordering of member overloads where a pack size initializes
+  a constant argument of dependent type. Recheck the LLVM Support tests.
 * [x] Check [grouped declarations and block lookup](status.md#grouped-declarations-and-block-lookup)
   against adjustments of parameter types, tag hiding and alias conflicts.
 * [x] Check [dependent type names](status.md#dependent-type-names-and-local-declarations)

@@ -307,6 +307,12 @@ lengths, compare the common arguments and retain deductions on each
 side. A repeated parameter can still leave the patterns
 [incomparable](../tests/conformance/cases/diagnostics/ordering-default-class-head-cross.cpp).
 
+An enclosing class pack already has a length when its member templates
+are compared. [A recursive call](../tests/conformance/cases/templates/order-enclosing-pack-recursive.cpp)
+can select the overload whose integral argument equals that length.
+Ordering with a constant parameter whose type itself depends on an
+earlier slot still needs work, including GoogleMock's variadic matchers.
+
 Fixed types are looked up in the declaration's scope. For example,
 `std::ostream *` and `::std::ostream *` can denote the same type in two
 printers found by ADL. Their other parameters then determine which
