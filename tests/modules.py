@@ -809,6 +809,32 @@ static_assert(sizeof(A) == 6 && sizeof(B) == 6);""")
                     self.diagnostic("E.module.duplicate", *flags, *change_base(edit),
                                     "-fsyntax-only", "join.cppm")
 
+        def test_owned_partition_definitions(self):
+            for part in ("merge", "namespace", "method", "effects", "after", "record"):
+                for mode in ((), ("--module-import-only",)):
+                    with self.subTest(part=part, mode=mode):
+                        self.check_partition_objects(part, *mode)
+
+        def check_partition_objects(self, part, *mode):
+            name = "part_defaults_" + part
+            flags = ("-std=c++20", "-O2")
+            client = "partition-default-" + part + ".cpp"
+            for stem in (name + "_core", name):
+                self.fixture(stem + ".cppm")
+            self.fixture(client)
+            self.invoke("", *flags, "-c", *mode, name + "_core.cppm",
+                        "--module-output=core.cfmi", "-o", "core.o")
+            (self.path / (name + "_core.cppm")).unlink()
+            self.invoke("", *flags, "-c", *mode, "--module-file=core.cfmi", name + ".cppm",
+                        "--module-output=api.cfmi", "-o", "api.o")
+            (self.path / (name + ".cppm")).unlink()
+            (self.path / "core.cfmi").unlink()
+            self.invoke("", *flags, "-c", "--module-file=api.cfmi", client, "-o", "use.o")
+            self.invoke("", "core.o", "api.o", "use.o", "-o", "partition")
+            p = subprocess.run([self.path / "partition"], cwd=self.path, timeout=15,
+                               capture_output=True)
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (42, b"", b""))
+
         def test_bundle_of_partitions(self):
             for path in ("core.cppm", "calc.cppm", "partition.cpp"):
                 self.fixture(path)

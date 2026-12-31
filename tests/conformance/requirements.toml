@@ -10145,3 +10145,11 @@ support = "partial"
 positive = ["modules/semantic-result-reference", "modules/semantic-result-qualified", "modules/semantic-result-forward", "modules/semantic-result-pointer", "modules/semantic-result-slot", "modules/semantic-result-member", "modules/semantic-result-method-template", "modules/semantic-result-trailing", "modules/semantic-result-lambda-ref", "modules/semantic-result-lambda-pointer"]
 negative = ["modules/semantic-result-reject-write", "modules/semantic-result-reject-slot", "modules/semantic-result-reject-lambda"]
 boundary = ["modules/semantic-result-array", "modules/semantic-result-collapse", "modules/semantic-result-lambda-generic", "modules/semantic-result-lambda-local", "modules/semantic-result-lambda-const"]
+
+[partition-parameter-defaults]
+clause = "dcl.fct.default"
+claim = "Combine reachable function defaults across partition and primary declarations, preserving overload identity, call-time evaluation and ownership of the definition."
+support = "partial"
+positive = ["modules/partition-default-merge", "modules/partition-default-after", "modules/partition-default-later", "modules/partition-default-namespace", "modules/partition-default-overload", "modules/partition-default-internal", "modules/partition-default-method"]
+negative = ["modules/partition-default-duplicate", "modules/partition-default-redefine", "modules/partition-default-missing", "modules/partition-default-no-match", "diagnostics/default-order-later-block", "diagnostics/default-order-later-namespace"]
+boundary = ["modules/partition-default-record", "modules/partition-default-constant", "modules/partition-default-hidden", "modules/partition-default-definition", "modules/partition-default-effects", "modules/partition-default-inline"]

@@ -953,15 +953,18 @@ bool Parser::abbreviated_declaration(const Declarator &d, const Spec &spec,
   return true;
 }
 namespace {
-void check_default_order(const Vars &params) {
+void check_default_order(const Vars &params, const Vars &written) {
   // [dcl.fct.default] A previous declaration in this scope may have
   // supplied the trailing defaults. Check only after merging the lists.
   bool defaults = false;
-  for (auto v : params) {
-    if (v->has_initializer())
+  // Report a missing argument on this declarator, even when the merged
+  // parameter object belongs to a declaration in another unit.
+  for (size_t i = 0; i < params.size(); ++i) {
+    if (params[i]->has_initializer())
       defaults = true;
     else if (defaults)
-      fail(v->loc, "missing default argument after parameter with default",
+      fail(written[i]->loc,
+           "missing default argument after parameter with default",
            "E.param.default");
   }
 }
@@ -1274,7 +1277,7 @@ Expr Parser::declaration(bool global, bool field, bool decision,
                          "E.param.default");
             params[i] = d.params[i];
           }
-        check_default_order(params);
+        check_default_order(params, d.params);
         if (is(","))
           continue;
         return finish();
@@ -2645,6 +2648,12 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
     break;
   }
   bool redeclared = f != nullptr;
+  // A definition in a later module unit can replace a declaration in
+  // place. finish_import only sees new entries. Keep a strong definition
+  // in its provider object when replaying that unit for a client.
+  if (redeclared && defined && module_scope &&
+      !module_scope->local_suffix.empty() && !f->weak && !f->local)
+    f->imported = true;
   if (!f) {
     if (current.contracts && is("=") && is("default", 1))
       diagnostic(d.loc,
@@ -2683,7 +2692,7 @@ Function *Parser::function(const Declarator &d, const Spec &spec, bool ctor,
   if (delayed_spec)
     ctx.exception_conditions.insert_or_assign(f, std::move(*delayed_spec));
   if (!block) {
-    check_default_order(f->params);
+    check_default_order(f->params, d.params);
     publish(f->name, nullptr, nullptr, f);
   }
   if (friend_class && spec.friend_decl) {
