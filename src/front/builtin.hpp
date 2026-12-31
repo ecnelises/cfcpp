@@ -11,10 +11,15 @@ inline bool padding_builtin(string_view name) {
   return name == "__builtin_zero_non_value_bits" ||
          name == "__builtin_clear_padding";
 }
+inline bool windows_va_start(string_view name, Target target) {
+  return name == "__va_start" && target.windows_x64();
+}
 
 // Share the public expression spellings between __has_builtin, template
 // definition lookup and parsing a call with an explicit global qualifier.
 inline bool builtin_expression(string_view name, Target target) {
+  if (windows_va_start(name, target))
+    return true;
   if (name == "__builtin_ia32_rdtsc" || name == "__builtin_ia32_rdtscp" ||
       name == "__builtin_readcyclecounter")
     return target.arch == Target::X64;

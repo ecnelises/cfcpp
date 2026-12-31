@@ -30,11 +30,22 @@ Expr Parser::default_promotion(Expr argument) {
 }
 
 Expr Parser::variable_arguments(Loc loc) {
+  bool microsoft = pop().is("__va_start");
   need("(");
-  auto op = identifier().text;
-  need(",");
+  auto op = microsoft ? string("__start") : identifier().text;
+  if (!microsoft)
+    need(",");
   auto list = [&](bool source) {
     auto e = expression(2);
+    if (microsoft) {
+      // The x64 vadefs.h macro already takes the address of the char*
+      // cursor. Use the native VaStart operation even when no C++
+      // library has declared std::va_list.
+      auto p = decay(e);
+      if (!p->type || p->type->plain != ty.ptr(ty.ptr(ty[K::Char])))
+        diagnostic(loc, "expected a pointer to a va_list object", "E.va.list");
+      return p;
+    }
     Ty expected = lookup_type("std::va_list");
     if (!expected || !e->type)
       diagnostic(loc, "expected a va_list", "E.va.list");
@@ -56,7 +67,7 @@ Expr Parser::variable_arguments(Loc loc) {
   if (op == "__start") {
     if (!fn || !fn->variadic)
       diagnostic(loc, "va_start requires a variadic function", "E.va.context");
-    if (ctx.opt.dialect.year < 26) {
+    if (microsoft || ctx.opt.dialect.year < 26) {
       // The second operand is not evaluated. Even a parameter with an
       // overloaded unary & must work as the final named parameter.
       need(",");

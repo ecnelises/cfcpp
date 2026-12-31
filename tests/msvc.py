@@ -62,6 +62,12 @@ def check_type_headers(compiler, reference):
     sdk = ["-fms-extensions", "-nostdinc"]
     for path in includes:
         sdk.extend(["-isystem", path])
+    counts = {"cl": 0, "x86_64-windows-gnu": 0, "x86_64-windows-msvc": 0}
+
+    def verify(exe, compiler):
+        run(exe, expected=42)
+        counts[compiler] += 1
+
     with tempfile.TemporaryDirectory(prefix="cfcpp type headers ") as tmp, chdir(tmp):
         for name, extra in (("msvc_type_queries.cpp", []), ("msvc_cstddef.cpp", sdk),
                             ("msvc_literal_width.cpp", ["-fms-extensions"]),
@@ -69,6 +75,7 @@ def check_type_headers(compiler, reference):
                             ("msvc_compare.cpp", sdk), ("msvc_tuple.cpp", sdk),
                             ("msvc_intrin.cpp", sdk), ("msvc_limits.cpp", sdk),
                             ("msvc_interlocked.cpp", sdk),
+                            ("msvc_stdarg.cpp", sdk),
                             ("msvc_containers.cpp", [*sdk, "-lmsvcprt"]),
                             ("msvc_vector_ops.cpp", sdk),
                             ("msvc_strings.cpp", [*sdk, "-lmsvcprt"])):
@@ -76,22 +83,22 @@ def check_type_headers(compiler, reference):
             exe = executable("reference")
             run(reference, "/nologo", "/std:c++20", "/permissive-", "/MD", "/EHsc",
                 source, "/Fe" + str(exe))
-            run(exe, expected=42)
+            verify(exe, "cl")
             for level in ("-O0", "-O2"):
                 exe = executable("native")
                 run(compiler, "--target=x86_64-windows-msvc", "-std=c++20", level,
                     *extra, source, "-o", exe)
-                run(exe, expected=42)
+                verify(exe, "x86_64-windows-msvc")
         # These Microsoft headers expect explicit x64 and native wchar_t
         # markers even for a client using the GNU C++ ABI. Keep the driver
         # defaults and exercise only C declarations in this configuration.
-        for level in ("-O0", "-O2"):
-            exe = executable("vector-gnu")
-            run(compiler, "--target=x86_64-windows-gnu", "-std=c++20", level, *sdk,
-                "-D_M_X64=100", "-D_M_AMD64=100", "-D_WCHAR_T_DEFINED=1",
-                "-D_NATIVE_WCHAR_T_DEFINED=1", directory / "msvc_vector_ops.cpp",
-                "kernel32.lib", "-o", exe)
-            run(exe, expected=42)
+        for name, libs in (("msvc_vector_ops.cpp", ["kernel32.lib"]), ("msvc_stdarg.cpp", [])):
+            for level in ("-O0", "-O2"):
+                exe = executable("gnu")
+                run(compiler, "--target=x86_64-windows-gnu", "-std=c++20", level, *sdk,
+                    "-D_M_X64=100", "-D_M_AMD64=100", "-D_WCHAR_T_DEFINED=1",
+                    "-D_NATIVE_WCHAR_T_DEFINED=1", directory / name, *libs, "-o", exe)
+                verify(exe, "x86_64-windows-gnu")
         # The ordinary cl comparison for this run-time query is recorded
         # separately by the conformance runner. Keep the same source and
         # the same expected result with Microsoft's headers under cfcpp.
@@ -100,7 +107,16 @@ def check_type_headers(compiler, reference):
             exe = executable("native")
             run(compiler, "--target=x86_64-windows-msvc", "-std=c++20", level,
                 *sdk, query, "-o", exe)
-            run(exe, expected=42)
+            verify(exe, "x86_64-windows-msvc")
+        for target in ("x86_64-windows-gnu", "x86_64-windows-msvc"):
+            for source, code in (
+                    (b"void f(int n){ char *p; __va_start(&p,n); }", b"E.va.context"),
+                    (b"void f(int n,...){ int *p; __va_start(&p,n); }", b"E.va.list"),
+                    (b"void f(int n,...){ char *p; ::__va_start(p,n); }", b"E.va.list")):
+                error = run(compiler, "--target=" + target, "-fms-extensions", "-fsyntax-only",
+                            "-", data=source, expected=1, stderr=True)
+                assert code in error, error
+    return counts
 
 
 def check_driver_mode(compiler, reference, librarian):
@@ -653,8 +669,8 @@ if __name__ == "__main__":
     print("2 forced include executions passed")
     check_sdk_headers(args.compiler.resolve(), args.reference)
     print("4 SDK and C++ header order executions passed")
-    check_type_headers(args.compiler.resolve(), args.reference)
-    print("35 compiler and installed Microsoft C++ header executions passed")
+    headers = check_type_headers(args.compiler.resolve(), args.reference)
+    print("Compiler and installed Microsoft C++ header executions passed", headers)
     check_objects(args.compiler.resolve(), args.reference, "msvc_initializer_list.cpp")
     print("8 mixed x64 initializer_list executions passed")
     check_objects(args.compiler.resolve(), args.reference, "msvc_novtable.cpp")

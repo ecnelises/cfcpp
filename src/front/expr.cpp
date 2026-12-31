@@ -693,7 +693,8 @@ Expr Parser::primary() {
     need(")");
     return address(object, t.loc);
   }
-  if (take("__builtin_cfcpp_varargs"))
+  if (is("__builtin_cfcpp_varargs") ||
+      (windows_va_start(t.text, ctx.opt.target) && is("(", 1)))
     return variable_arguments(t.loc);
   if (is("__builtin_cfcpp_atomic") || sync_builtin(t.text) ||
       padding_builtin(t.text))
