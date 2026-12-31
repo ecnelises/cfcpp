@@ -87,6 +87,21 @@ struct ModuleScope {
   vector<UsingDirectiveRecord> using_directives;
   // Only imported purviews need a disambiguator for internal symbols.
   string local_suffix;
+
+  // Partitions of the same named module share a lookup domain. Keep the
+  // imported entities alive for lookup and serialize only this unit's changes.
+  unsigned partition_epoch = 0;
+  bool inherited(unsigned epoch) const {
+    return epoch && epoch <= partition_epoch;
+  }
+  struct PriorFunction {
+    Loc declaration;
+    size_t defaults;
+    bool defined, exported;
+  };
+  std::unordered_map<Function *, PriorFunction> partition_functions;
+  FileSet partition_forwards, partition_externs;
+  void remember_partition(Context &ctx);
   FileSet unnamed;
   // Visible only while binding the contents of a class template.
   const Template *defining_class = nullptr;

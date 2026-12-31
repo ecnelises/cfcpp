@@ -339,8 +339,11 @@ library requirement with a reproducible example.
   surrogate calls, requirements and invalid conversions.
 * [x] Check [default argument conversions](status.md#discarded-values-and-default-arguments)
   at the declaration and defer selected runtime body requests until use.
+* [x] Share reachable default arguments and definitions across
+  [interface partitions](modules.md) and their primary. Compile importers
+  from the final semantic image and link separate provider objects.
 * [ ] Extend independent module tests to calls through inherited pointer
-  conversions and default arguments shared by declarations in partitions.
+  conversions and to reference and class-valued default arguments.
 * [x] Parse record and enum definitions in ordinary aliases and reject
   definitions in alias templates. Keep actual anonymous union objects
   distinct from unnamed types in member aliases.

@@ -2385,6 +2385,8 @@ Json ModuleDeclarations::json() const {
                 {"noreturn", m.no_return}};
       if (m.vector_call)
         mrow["vectorcall"] = true;
+      if (m.provided_definition)
+        mrow["provided_definition"] = true;
       if (m.dll_import)
         mrow["dllimport"] = true;
       if (m.access != Access::Public)
@@ -2578,9 +2580,9 @@ Json ModuleDeclarations::json() const {
              {"arguments", describe_arguments(vs.arguments)},
              {"value", std::move(vrow)}});
   }
-  for (auto &f : functions) {
+  auto parameters = [&](const vector<Parameter> &items) {
     Json::Array params;
-    for (auto &p : f.parameters) {
+    for (auto &p : items) {
       Json prow{{"name", p.name},
                 {"location", site(p.location)},
                 {"type", describe(p.type)}};
@@ -2590,6 +2592,10 @@ Json ModuleDeclarations::json() const {
         prow["default_initializer"] = hex_bytes(p.default_bytes);
       params.push_back(std::move(prow));
     }
+    return params;
+  };
+  for (auto &f : functions) {
+    auto params = parameters(f.parameters);
     Json frow{{"name", f.name},
               {"location", site(f.location)},
               {"result", describe(f.result)},
@@ -3065,6 +3071,19 @@ Json ModuleDeclarations::json() const {
               {"aliases", std::move(types)},
               {"templates", std::move(patterns)},
               {"functions", std::move(declarations)}};
+  if (!function_updates.empty()) {
+    Json::Array changes;
+    for (auto &f : function_updates)
+      changes.emplace_back(
+          Json{{"name", f.name},
+               {"location", site(f.location)},
+               {"declaration", site(f.declaration)},
+               {"parameters", parameters(f.parameters)},
+               {"inherited_defaults", int(f.inherited_defaults)},
+               {"definition", f.definition},
+               {"publish", f.publish}});
+    result["partition_functions"] = std::move(changes);
+  }
   if (!global_names.empty() || !global_overloads.empty()) {
     Json::Array names, overloads;
     for (auto &id : global_names)
@@ -3119,22 +3138,30 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
                                             const string &name,
                                             const Dialect &dialect) {
   require(stored.at("format").str() == "cfcpp.declarations/1");
+  const auto colon = name.find(':');
+  const auto primary = name.substr(0, colon);
   size_t start = 0;
   for (;;) {
-    auto dot = name.find('.', start);
-    auto part = name.substr(start, dot - start);
+    auto end = name.find_first_of(".:", start);
+    auto part = name.substr(start, end - start);
     identifier(part, dialect);
     require(part != "import" && part != "module");
-    if (dot == string::npos)
+    if (end == string::npos)
       break;
-    start = dot + 1;
+    require(name[end] != ':' || end == colon);
+    start = end + 1;
   }
   PatternReader reader{dialect};
   ModuleDeclarations result;
   result.location = site(stored);
+  bool has_partition = false;
   for (auto &edge : stored.at("imports").array()) {
     auto &id = edge.at("name").str();
     require(!id.empty() && id != name);
+    if (auto split = id.find(':'); split != string::npos) {
+      require(id.substr(0, split) == primary);
+      has_partition = true;
+    }
     result.imports.push_back({id, site(edge), edge.at("reexport").boolean()});
   }
   auto check_name = [&](const string &id, bool function) {
@@ -3531,6 +3558,12 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
         if (!m.is_ctor && !m.is_dtor && !m.is_defaulted && !m.is_deleted)
           require(!(m.is_constexpr || m.is_consteval || m.is_inline) ||
                   bool(m.return_expr));
+        if (auto &defined = mrow.get("provided_definition"); !defined.null()) {
+          require(defined.boolean() && !m.is_defaulted && !m.is_deleted &&
+                  !m.dll_import && !m.is_inline && !m.return_expr &&
+                  !m.is_constexpr);
+          m.provided_definition = true;
+        }
         record.methods.push_back(std::move(m));
       }
     }
@@ -4382,6 +4415,69 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
       entry.target = reader.pattern(row.at("target"), entry.parameters);
     result.templates.push_back(std::move(entry));
   }
+  auto read_parameters = [&](const Json &row, vector<Parameter> &params,
+                             size_t inherited = 0) {
+    auto count = row.at("parameters").array().size();
+    require(inherited <= count);
+    Parameters visible_params;
+    FileSet names;
+    bool saw_default = false;
+    for (auto &p : row.at("parameters").array()) {
+      auto &id = p.at("name").str();
+      if (!id.empty()) {
+        identifier(id, dialect);
+        require(names.insert(id).second);
+      }
+      Parameter item{id, site(p), type(p.at("type"))};
+      TemplateParameter tp{id};
+      tp.value_type = "int";
+      visible_params.push_back(std::move(tp));
+      if (!p.get("object").null()) {
+        item.is_object_param = p.at("object").boolean();
+        require(!item.is_object_param);
+      }
+      if (!p.get("default_expression").null()) {
+        require(p.get("default_initializer").null());
+        item.has_default = true;
+        item.default_expr = reader.value(p.at("default_expression"), {});
+      } else if (!p.get("default_initializer").null()) {
+        auto &text = p.at("default_initializer").str();
+        require(!text.empty() && text.size() <= 2 * Object::max_bytes &&
+                text.size() % 2 == 0 &&
+                text.find_first_not_of("0123456789abcdef") == string::npos);
+        item.has_default = true;
+        item.default_bytes = unhex(text);
+      }
+      if (params.size() >= count - inherited)
+        require(!item.has_default);
+      else if (item.has_default)
+        saw_default = true;
+      else
+        require(!saw_default);
+      params.push_back(std::move(item));
+    }
+    return visible_params;
+  };
+  if (auto &changes = stored.get("partition_functions"); !changes.null()) {
+    require(has_partition && !changes.array().empty());
+    for (auto &row : changes.array()) {
+      auto &id = row.at("name").str();
+      qualified_identifier(id, dialect);
+      auto inherited = row.at("inherited_defaults").integer();
+      require(inherited >= 0);
+      FunctionUpdate update{id,
+                            site(row, "declaration"),
+                            site(row),
+                            {},
+                            size_t(inherited),
+                            row.at("definition").boolean(),
+                            row.at("publish").boolean()};
+      read_parameters(row, update.parameters, update.inherited_defaults);
+      require(update.definition || update.publish ||
+              std::ranges::any_of(update.parameters, &Parameter::has_default));
+      result.function_updates.push_back(std::move(update));
+    }
+  }
   for (auto &row : stored.at("functions").array()) {
     bool c_link = !row.get("c_link").null() && row.at("c_link").boolean();
     bool is_deleted = !row.get("deleted").null() && row.at("deleted").boolean();
@@ -4447,41 +4543,7 @@ ModuleDeclarations ModuleDeclarations::read(const Json &stored,
               f.deletion_message.empty());
     require(!f.is_deleted || f.defined);
     require(!f.no_throw || f.explicit_noexcept || f.is_defaulted);
-    Parameters visible_params;
-    FileSet names;
-    bool saw_default = false;
-    for (auto &p : row.at("parameters").array()) {
-      auto &id = p.at("name").str();
-      if (!id.empty()) {
-        identifier(id, dialect);
-        require(names.insert(id).second);
-      }
-      Parameter item{id, site(p), type(p.at("type"))};
-      TemplateParameter tp{id};
-      tp.value_type = "int";
-      visible_params.push_back(std::move(tp));
-      if (!p.get("object").null()) {
-        item.is_object_param = p.at("object").boolean();
-        require(!item.is_object_param);
-      }
-      if (!p.get("default_expression").null()) {
-        require(p.get("default_initializer").null());
-        item.has_default = true;
-        item.default_expr = reader.value(p.at("default_expression"), {});
-      } else if (!p.get("default_initializer").null()) {
-        auto &text = p.at("default_initializer").str();
-        require(!text.empty() && text.size() <= 2 * Object::max_bytes &&
-                text.size() % 2 == 0 &&
-                text.find_first_not_of("0123456789abcdef") == string::npos);
-        item.has_default = true;
-        item.default_bytes = unhex(text);
-      }
-      if (item.has_default)
-        saw_default = true;
-      else
-        require(!saw_default);
-      f.parameters.push_back(std::move(item));
-    }
+    auto visible_params = read_parameters(row, f.parameters);
     if (!row.get("return_expr").null()) {
       require(f.defined && !f.is_deleted && !f.is_defaulted && !f.variadic &&
               !f.c_link && (is_constexpr || is_consteval || is_inline));

@@ -1176,6 +1176,11 @@ ModuleDeclarations::Aggregate::capture(Context &ctx, const ModuleScope &scope,
         }
       }
     }
+    // Retain strong definitions even when their bodies live only in the
+    // provider object. A later unit cannot define the same method again.
+    entry.provided_definition = m->defined && !m->weak && !m->defaulted &&
+                                !m->is_deleted && !entry.is_inline &&
+                                !entry.is_constexpr && !entry.dll_import;
     result.methods.push_back(std::move(entry));
   }
   for (auto *fc : r.friend_classes) {
@@ -1272,12 +1277,23 @@ void ModuleDeclarations::declare_records(Context &ctx,
   // order.
   for (auto &[name, entry] : records) {
     auto id = path(name);
-    if (ctx.namespaces.contains(id) || ctx.names.contains(id))
+    auto completes = scope.partition_forwards.contains(id);
+    if (ctx.namespaces.contains(id) || ctx.names.contains(id) != completes)
       invalid(entry.location, "conflicting class declaration");
     if (entry.alignment != -1 && entry.alignment != 0 &&
         !alignment(entry.alignment))
       invalid(entry.location, "invalid class alignment");
-    auto &r = ctx.new_record(id, entry.location);
+    // A forward declaration can already be named by parameters and fields
+    // in the partition. Complete that record without replacing its type.
+    auto &r = completes ? *ctx.names.at(id)->record
+                        : ctx.new_record(id, entry.location);
+    if (completes) {
+      if (!entry.complete || r.complete || r.is_union != entry.is_union ||
+          (r.declared_alignment.requested > 0 &&
+           entry.alignment != r.declared_alignment.requested))
+        invalid(entry.location, "incompatible definition of a partition class");
+      r.loc = entry.location;
+    }
     if (!entry.uuid.empty() &&
         (!ctx.opt.target.windows_x64() || !ctx.opt.ms_extensions))
       invalid(entry.location, "class UUID requires Windows extensions");
@@ -1790,7 +1806,8 @@ void ModuleDeclarations::define_records(
                  synthetic_dtor || synthetic_default_ctor;
         f.inline_decl = f.weak;
         f.defined =
-            !m.is_pure && (m.is_defaulted || (m.is_ctor && m.is_constexpr));
+            m.provided_definition ||
+            (!m.is_pure && (m.is_defaulted || (m.is_ctor && m.is_constexpr)));
       }
       for (size_t pi = 0; pi < m.parameters.size(); ++pi) {
         auto &p = m.parameters[pi];

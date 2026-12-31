@@ -136,6 +136,16 @@ struct ModuleDeclarations {
     ValuePattern default_expr;
     bool is_object_param = false;
   };
+  // A later unit can add defaults or a strong definition without
+  // introducing a second function. Only newly supplied defaults travel
+  // in this row. The original declaration remains in its partition.
+  struct FunctionUpdate {
+    string name;
+    Loc declaration, location;
+    vector<Parameter> parameters;
+    size_t inherited_defaults = 0;
+    bool definition = false, publish = false;
+  };
   struct Signature {
     string name;
     Loc location;
@@ -216,6 +226,7 @@ struct ModuleDeclarations {
     Access access = Access::Public;
     string ordering;
     bool dll_import = false;
+    bool provided_definition = false;
   };
   struct Aggregate {
     struct NestedAlias {
@@ -660,6 +671,7 @@ struct ModuleDeclarations {
   std::map<string, Alias> aliases;
   std::map<string, Object> objects;
   vector<Signature> functions;
+  vector<FunctionUpdate> function_updates;
   vector<TypeTemplate> templates;
   // Names and overload positions relative to this unit. These
   // declarations are attached to the global module.

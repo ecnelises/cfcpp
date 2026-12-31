@@ -317,7 +317,8 @@ void ModuleDeclarations::capture_templates(const Context &ctx,
     if (!id.starts_with(prefix))
       continue;
     for (auto def : items) {
-      if (!def->name.starts_with(prefix))
+      if (!def->name.starts_with(prefix) ||
+          scope.inherited(def->first_declaration))
         continue;
       if (def->name != id &&
           std::ranges::any_of(using_declarations, [&](const auto &u) {

@@ -287,8 +287,8 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
   // Without a replay stream every declaration needed by an importer
   // must be accounted for. This includes hidden declarations that a
   // later implementation unit can find in the same module.
-  if (unit.header || !unit.interface || unit.partition())
-    unsupported(unit.location, "a partition or header unit");
+  if (unit.header || !unit.interface)
+    unsupported(unit.location, "an implementation partition or header unit");
   for (auto &d : unit.directives) {
     if (d.kind == ModuleDirective::Private)
       break;
@@ -346,7 +346,8 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
     result.spaces.emplace(name.substr(prefix.size()),
                           Space{point.site,
                                 ctx.modules->exported_names.contains(name),
-                                point.imported, is_inline_ns(name)});
+                                point.imported || scope.inherited(point.epoch),
+                                is_inline_ns(name)});
   }
   for (auto &[name, nested] : ctx.inline_namespaces)
     if (belongs(name))
@@ -413,10 +414,13 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
   for (auto &[name, uses] : index.introductions)
     if (belongs(name))
       for (auto &[entity, point] : uses)
-        if (!point.imported && !using_intro_names.contains(name))
+        if (!point.imported && !scope.inherited(point.epoch) &&
+            !using_intro_names.contains(name))
           unsupported(point.site, "using-declarations");
   for (auto &[name, point] : index.types) {
-    if (!name.starts_with(prefix) || point.imported)
+    if (!name.starts_with(prefix) ||
+        ((point.imported || scope.inherited(point.epoch)) &&
+         !scope.partition_forwards.contains(name)))
       continue;
     if (using_type_names.contains(name.substr(prefix.size())))
       continue;
@@ -424,6 +428,9 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
     if (found == ctx.names.end() || !point.epoch)
       unsupported(point.site, "a type declaration");
     auto target = found->second;
+    if (scope.partition_forwards.contains(name) &&
+        (!target->object() || !target->record->complete))
+      continue;
     if (target->name != name)
       if (auto ait = ctx.type_access.find(name);
           ait != ctx.type_access.end() && ait->second.first &&
@@ -513,6 +520,44 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
   for (auto &f : ctx.functions) {
     if (!f.name.starts_with(prefix))
       continue;
+    if (auto it = scope.partition_functions.find(&f);
+        it != scope.partition_functions.end()) {
+      auto &prior = it->second;
+      size_t defaults = 0;
+      for (auto param : f.params)
+        defaults += param->has_initializer();
+      if (f.defined == prior.defined && f.exported == prior.exported &&
+          defaults == prior.defaults)
+        continue;
+      if (defaults < prior.defaults || (prior.defined && !f.defined) ||
+          f.local || f.instantiated || f.weak || f.inline_decl || f.defaulted ||
+          f.is_deleted || f.contracts || f.c_link || f.coroutine ||
+          f.block_only || f.ctor || f.dtor ||
+          unqualified(f.name).starts_with("operator") ||
+          ctx.dll_imports.contains(f.symbol))
+        unsupported(f.loc, "this redeclaration of a partition function");
+      FunctionUpdate update{f.name.substr(prefix.size()),
+                            prior.declaration,
+                            f.loc,
+                            {},
+                            prior.defaults,
+                            f.defined && !prior.defined,
+                            f.exported && !prior.exported};
+      for (size_t i = 0; i < f.params.size(); ++i) {
+        auto p = f.params[i];
+        Parameter item{p->name, p->loc,
+                       Type::capture(ctx, scope, p->type, p->loc)};
+        if (p->has_initializer() && i < f.params.size() - prior.defaults) {
+          if (!capture_default(ctx, scope, *p, item.default_bytes,
+                               item.default_expr))
+            unsupported(p->loc, "a default argument added after a partition");
+          item.has_default = true;
+        }
+        update.parameters.push_back(std::move(item));
+      }
+      result.function_updates.push_back(std::move(update));
+      continue;
+    }
     if (f.owner) {
       if (result.records.contains(f.owner->name.substr(prefix.size())) ||
           spec_owners.contains(f.owner))
@@ -527,7 +572,8 @@ ModuleDeclarations ModuleDeclarations::capture(Context &ctx,
         !f.explicit_specialization &&
         f.instantiation != Instantiation::Declaration &&
         f.name == f.pattern->name &&
-        function_templates.contains(f.pattern->first_declaration))
+        (function_templates.contains(f.pattern->first_declaration) ||
+         scope.inherited(f.pattern->first_declaration)))
       continue;
     bool defaulted_eq = f.defaulted && !f.defaulted_late &&
                         unqualified(f.name) == "operator==" &&
@@ -1313,7 +1359,7 @@ void ModuleDeclarations::capture_enums(const Context &ctx,
     enums.emplace(name.substr(prefix.size()), std::move(entry));
   };
   for (auto &[name, point] : ctx.declarations.types)
-    add_enum(name, point.site, point.imported);
+    add_enum(name, point.site, point.imported || scope.inherited(point.epoch));
   for (auto &[rname, rentry] : records) {
     auto r = ctx.names.at(prefix + rname)->record;
     for (auto &[full, decl_at] : r->declared_types) {
@@ -1406,7 +1452,8 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
       fail(space.location, "inconsistent module namespace", "E.module.image");
     if (space.imported) {
       const auto &point = index.spaces.at(id);
-      if (!point.imported || point.site.file != space.location.file ||
+      if ((!point.imported && !scope.inherited(point.epoch)) ||
+          point.site.file != space.location.file ||
           point.site.line != space.location.line ||
           point.site.column != space.location.column)
         fail(space.location, "inconsistent namespace origin", "E.module.image");
@@ -1663,6 +1710,68 @@ void ModuleDeclarations::restore(Context &ctx, ModuleScope &scope) const {
         fail(comp->loc, e.what(), "E.module.image");
       }
     }
+  }
+  // Extend a previously restored declaration in place. Call expressions
+  // and using-declarations may already refer to this exact Function.
+  std::unordered_set<Function *> updated;
+  for (auto &change : function_updates) {
+    auto invalid = [&] {
+      fail(change.location, "invalid partition function redeclaration",
+           "E.module.image");
+    };
+    const auto name = path(change.name);
+    Function *entry = nullptr;
+    for (auto &[candidate, old] : scope.partition_functions) {
+      if (candidate->name != name ||
+          old.declaration.file != change.declaration.file ||
+          old.declaration.line != change.declaration.line ||
+          old.declaration.column != change.declaration.column ||
+          candidate->params.size() != change.parameters.size())
+        continue;
+      bool match = true;
+      for (size_t i = 0; i < change.parameters.size(); ++i) {
+        auto &p = change.parameters[i];
+        if (p.type.intern(ctx, scope, p.location)->plain !=
+            candidate->params[i]->type->plain) {
+          match = false;
+          break;
+        }
+      }
+      if (!match)
+        continue;
+      if (entry || old.defaults != change.inherited_defaults)
+        invalid();
+      entry = candidate;
+    }
+    if (!entry || !updated.insert(entry).second || !entry->imported ||
+        entry->weak || entry->inline_decl || entry->is_deleted ||
+        entry->defaulted || entry->c_link || entry->ctor || entry->dtor ||
+        ctx.dll_imports.contains(entry->symbol) ||
+        (change.definition && entry->defined) ||
+        (change.publish && (entry->owner || entry->exported)))
+      invalid();
+    if (change.definition) {
+      entry->defined = true;
+      entry->loc = change.location;
+    }
+    Parser parser(ctx, {});
+    for (size_t i = 0; i < change.parameters.size(); ++i) {
+      auto &p = change.parameters[i];
+      auto *parameter = entry->params[i];
+      if (parameter->has_initializer() !=
+          (i >= change.parameters.size() - change.inherited_defaults))
+        invalid();
+      if (p.has_default)
+        parameter->init =
+            restore_default(ctx, parser, scope, parameter->type,
+                            p.default_bytes, p.default_expr, p.location);
+      if (change.definition) {
+        parameter->name = p.name;
+        parameter->loc = p.location;
+      }
+    }
+    if (change.publish)
+      scope.publish_function(ctx, name, *entry);
   }
   restore_record_initializers(ctx, scope, spec_records);
   for (auto &d : using_directives) {

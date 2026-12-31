@@ -811,7 +811,7 @@ static_assert(sizeof(A) == 6 && sizeof(B) == 6);""")
 
         def test_owned_partition_definitions(self):
             for part in ("merge", "namespace", "method", "effects", "after", "record"):
-                for mode in ((), ("--module-import-only",)):
+                for mode in ((), ("--module-import-only",), ("--module-semantic-only",)):
                     with self.subTest(part=part, mode=mode):
                         self.check_partition_objects(part, *mode)
 
@@ -834,6 +834,91 @@ static_assert(sizeof(A) == 6 && sizeof(B) == 6);""")
             p = subprocess.run([self.path / "partition"], cwd=self.path, timeout=15,
                                capture_output=True)
             self.assertEqual((p.returncode, p.stdout, p.stderr), (42, b"", b""))
+
+        def check_partition_ir(self, part):
+            flags = ("--target=vm", "-std=c++23", "-O2")
+            name = "semantic_part_" + part.replace("-", "_")
+            client = "semantic-part-" + part + ".cpp"
+            stems = [name + "_0"]
+            if part in ("chain", "nested"):
+                stems.append(name + "_1")
+            stages = []
+            previous = ()
+            for i, stem in enumerate([*stems, name]):
+                self.fixture(stem + ".cppm")
+                obj = stem + ".cfir"
+                image = stem + ".cfmi"
+                self.invoke("", *flags, *previous, "--module-semantic-only",
+                            "--module-output=" + image, "--emit-ir", stem + ".cppm",
+                            "-o", obj)
+                (self.path / (stem + ".cppm")).unlink()
+                if i:
+                    (self.path / (stems[i - 1] + ".cfmi")).unlink()
+                previous = ("--module-file=" + image,)
+                stages.append(obj)
+            bundle = json.loads((self.path / image).read_text())
+            self.assertEqual(len(bundle["units"]), len(stages))
+            for unit in bundle["units"]:
+                self.assertNotIn("tokens", unit)
+                self.assertIn("declarations", unit)
+            self.fixture(client)
+            self.invoke("", *flags, *previous, "--emit-ir", client, "-o", "use.cfir")
+            self.check_result(*flags, "use.cfir", *stages)
+            return bundle
+
+        def test_semantic_interface_partitions(self):
+            for part in ("nested", "record", "object", "alias", "enumerator", "variable",
+                         "template", "constraint", "instance", "member", "call",
+                         "class-identity"):
+                with self.subTest(part=part):
+                    self.check_partition_ir(part)
+
+        def test_semantic_partition_redeclarations(self):
+            saved = self.check_partition_ir("chain")
+            first, mid, primary = [u["declarations"] for u in saved["units"]]
+            self.assertEqual(len(first["functions"]), 1)
+            for count, decl in enumerate((mid, primary), start=1):
+                self.assertEqual(decl["functions"], [])
+                update, = decl["partition_functions"]
+                self.assertEqual(update["name"], "sum")
+                self.assertEqual(update["inherited_defaults"], count)
+                self.assertEqual(update["definition"], count == 2)
+                self.assertEqual([i for i, p in enumerate(update["parameters"])
+                                  if "default_initializer" in p], [2 - count])
+            for change in (
+                    lambda f: f.update(name="missing"),
+                    lambda f: f["declaration"].update(line=900),
+                    lambda f: f.update(inherited_defaults=0),
+                    lambda f: f.update(inherited_defaults=4),
+                    lambda f: f["parameters"][0]["type"].update(base="double"),
+                    lambda f: f["parameters"][1].update(default_initializer="00000000"),
+                    lambda f: f.update(publish=True)):
+                with self.subTest(line=change.__code__.co_firstlineno):
+                    image = copy.deepcopy(saved)
+                    update, = image["units"][-1]["declarations"]["partition_functions"]
+                    change(update)
+                    self.write("bad.cfmi", json.dumps(image))
+                    self.diagnostic("E.module.image", "--target=vm", "-std=c++23",
+                                    "--module-file=bad.cfmi", "-fsyntax-only",
+                                    "semantic-part-chain.cpp")
+
+        def test_semantic_partition_diagnostics(self):
+            flags = ("--target=vm", "-std=c++20")
+            for part, code in (("method-duplicate", "E.sema"),
+                               ("invalid-return", "E.sema"),
+                               ("object-dup", "E.decl.redefinition"),
+                               ("inconsistent", "E.decl.redefinition"),
+                               ("wrong-tag", "E.type.elaborated")):
+                with self.subTest(part=part):
+                    provider = "semantic_part_" + part.replace("-", "_") + "_0.cppm"
+                    client = "semantic-part-" + part + ".cpp"
+                    self.fixture(provider)
+                    self.fixture(client)
+                    self.invoke("", *flags, "--precompile", "--module-semantic-only",
+                                provider, "-o", "core.cfmi")
+                    (self.path / provider).unlink()
+                    self.diagnostic(code, *flags, "--module-file=core.cfmi",
+                                    "-fsyntax-only", client)
 
         def test_bundle_of_partitions(self):
             for path in ("core.cppm", "calc.cppm", "partition.cpp"):

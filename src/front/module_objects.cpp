@@ -145,12 +145,16 @@ void ModuleDeclarations::capture_objects(const Context &ctx,
                                          const ModuleScope &scope) {
   auto prefix = scope.prefix + "::";
   for (auto &[id, point] : ctx.declarations.objects) {
-    if (!id.starts_with(prefix) || point.imported)
+    if (!id.starts_with(prefix) ||
+        ((point.imported || scope.inherited(point.epoch)) &&
+         !scope.partition_externs.contains(id)))
       continue;
     auto found = ctx.globals.find(id);
     if (found == ctx.globals.end() || !point.epoch)
       unsupported(point.site, "an object declaration");
     auto &v = *found->second;
+    if (scope.partition_externs.contains(id) && v.external)
+      continue;
     if (v.storage == Storage::Enumerator)
       continue;
     if (v.owner && v.owner->name.starts_with(prefix) &&
@@ -217,11 +221,25 @@ void ModuleDeclarations::restore_objects(
         (align > 0 && (!std::has_single_bit(unsigned(align)) ||
                        (!type->incomplete() && align < type->align()))))
       invalid(loc, "invalid object alignment");
+    // Preserve references already bound by the partition. Only complete
+    // a declaration with compatible storage, linkage and object type.
+    const bool completes = scope.partition_externs.contains(id);
     if (ctx.namespaces.contains(id) || ctx.names.contains(id) ||
         ctx.overloads.contains(id) || ctx.generic.contains(id) ||
-        ctx.globals.contains(id))
+        ctx.globals.contains(id) != completes)
       invalid(loc, "conflicting object declaration");
-    auto v = ctx.variable(id, type, loc, Storage::Global);
+    auto v = completes ? ctx.globals.at(id)
+                       : ctx.variable(id, type, loc, Storage::Global);
+    if (completes) {
+      if (!entry.defined || !v->external || v->type != type ||
+          v->thread_storage != entry.thread_storage ||
+          v->c_link != entry.c_link ||
+          (v->declared_alignment.requested > 0 &&
+           align != v->declared_alignment.requested) ||
+          ctx.dll_imports.contains(v->symbol))
+        invalid(loc, "incompatible definition of a partition object");
+      v->loc = loc;
+    }
     v->declared_alignment.requested = align;
     v->alignment = std::max(align, 0);
     v->c_link = entry.c_link;

@@ -730,13 +730,32 @@ also distinguish defaults on a receiving template from defaults written
 on the forwarding head. Constraints outside the supported expression
 grammar still require replay.
 
+A semantic interface can re-export an interface partition of the same
+named module. Produce each partition with `--module-semantic-only`,
+`--module-output` and `--emit-ir`. Pass the image to the next stage with
+`--module-file`. The final image includes all semantic dependencies.
+Only that image is needed to compile an importer. Link the objects or
+CFIR files from every stage that provides definitions.
+
+In the [partition chain](../tests/conformance/cases/modules/semantic-part-chain.cpp),
+two partitions and the primary each provide one default argument.
+The first unit owns the function declaration. Later units record its
+location, parameter types, previous default count and additions in
+`partition_functions`. Loading an update checks the prior declaration
+before applying it. A stale signature, duplicate default or conflicting
+definition invalidates the image. Completing an imported record or an
+extern object also preserves the identity of the original declaration.
+[Module tests](../tests/modules.py) remove each provider source and
+intermediate image before running the client with separately emitted IR.
+
 A provider with an unsupported declaration or dependency reports
 `E.module.semantic`. Use the replay formats for declarators, bodies,
 initializers and constraints outside the supported pattern grammar,
 including expansion of base specifiers, inline variables
 without a supported constant value, objects with internal linkage, rvalue references,
 constants containing volatile fields, addresses of temporaries,
-header units and partitions.
+header units and implementation partitions. A partition dependency
+requiring token replay also prevents the use of semantic-only output.
 A semantic image is a build artifact. It can disclose paths and names.
 Regenerate it with the producer and treat it as trusted input.
 

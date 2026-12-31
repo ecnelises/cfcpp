@@ -10153,3 +10153,11 @@ support = "partial"
 positive = ["modules/partition-default-merge", "modules/partition-default-after", "modules/partition-default-later", "modules/partition-default-namespace", "modules/partition-default-overload", "modules/partition-default-internal", "modules/partition-default-method"]
 negative = ["modules/partition-default-duplicate", "modules/partition-default-redefine", "modules/partition-default-missing", "modules/partition-default-no-match", "diagnostics/default-order-later-block", "diagnostics/default-order-later-namespace"]
 boundary = ["modules/partition-default-record", "modules/partition-default-constant", "modules/partition-default-hidden", "modules/partition-default-definition", "modules/partition-default-effects", "modules/partition-default-inline"]
+
+[semantic-interface-partitions]
+clause = "module.unit"
+claim = "Import declarations from a chain of same-module interface partitions, keep their owner and bind new definitions and defaults to the prior entity."
+support = "partial"
+positive = ["modules/semantic-part-chain", "modules/semantic-part-record", "modules/semantic-part-object", "modules/semantic-part-alias", "modules/semantic-part-enumerator", "modules/semantic-part-template", "modules/semantic-part-call"]
+negative = ["modules/semantic-part-method-duplicate", "modules/semantic-part-missing-export", "modules/semantic-part-invalid-return", "modules/semantic-part-object-dup", "modules/semantic-part-inconsistent", "modules/semantic-part-wrong-tag"]
+boundary = ["modules/semantic-part-nested", "modules/semantic-part-variable", "modules/semantic-part-constraint", "modules/semantic-part-instance", "modules/semantic-part-member", "modules/semantic-part-class-identity"]

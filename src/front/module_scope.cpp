@@ -230,6 +230,28 @@ bool Parser::same_module_entity(const string &name, const string &prior,
   return true;
 }
 
+void ModuleScope::remember_partition(Context &ctx) {
+  partition_epoch = ctx.declarations.epoch;
+  auto domain = prefix + "::";
+  for (auto &[name, type] : ctx.names)
+    if (name.starts_with(domain) && type && type->object() &&
+        type->name == name && !type->record->complete)
+      partition_forwards.insert(name);
+  for (auto &[name, value] : ctx.globals)
+    if (name.starts_with(domain) && value && value->external &&
+        value->name == name && !value->owner)
+      partition_externs.insert(name);
+  for (auto &f : ctx.functions) {
+    if (!f.name.starts_with(domain) || f.instantiated || f.local)
+      continue;
+    size_t defaults = 0;
+    for (auto p : f.params)
+      defaults += p->has_initializer();
+    partition_functions.insert_or_assign(
+        &f, PriorFunction{f.loc, defaults, f.defined, f.exported});
+  }
+}
+
 ModuleBinding &ModuleScope::binding(const string &name) {
   auto bare = prefix.empty() || !name.starts_with(prefix + "::")
                   ? name
@@ -1076,6 +1098,9 @@ void ModuleGraph::translate_unit(Context &ctx, const ModuleUnit &root,
           auto &files = forwarded.at(d.provider);
           scope.expose(ctx, names,
                        d.exported && d.kind == ModuleDirective::Import, d.loc);
+          if (d.provider->partition() && d.provider->declarations &&
+              (unit.declarations || (semantic && !imported)))
+            scope.remember_partition(ctx);
           if (!unit.header)
             access.visible[domain].insert(files.begin(), files.end());
           if (d.exported || unit.header)
